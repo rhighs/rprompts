@@ -1,10 +1,7 @@
-//! Searchable autocomplete single-select and multi-select prompts matching
-//! `autocomplete()` and `autocompleteMultiselect()` in `@clack/prompts`.
-
 use crate::ansi::{Style, display_width, paint, paint_one};
 use crate::error::{PromptError, PromptResult};
 use crate::limit::{LimitOptionsParams, limit_options};
-use crate::prompts::{OptionItem, TextBuffer};
+use crate::prompts::{OptionItem, TextBuffer, step_index};
 use crate::settings::settings;
 use crate::symbols::{State, Symbols};
 use crate::term::{FrameRenderer, Key, LiveTerminal, TerminalIo};
@@ -33,15 +30,271 @@ fn default_filter<T>(search: &str, opt: &OptionItem<T>) -> bool {
         return true;
     }
     let q = search.to_lowercase();
-    let label_match = opt.label.to_lowercase().contains(&q);
-    let hint_match = opt
-        .hint
-        .as_deref()
-        .is_some_and(|h| h.to_lowercase().contains(&q));
-    label_match || hint_match
+    opt.label.to_lowercase().contains(&q)
+        || opt
+            .hint
+            .as_deref()
+            .is_some_and(|h| h.to_lowercase().contains(&q))
 }
 
-/// Builder for a searchable single-select autocomplete prompt.
+struct SearchState<T> {
+    buf: TextBuffer,
+    all: Vec<OptionItem<T>>,
+    filtered: Vec<OptionItem<T>>,
+    cursor: usize,
+    navigating: bool,
+    state: State,
+    error: String,
+}
+
+impl<T: Clone + PartialEq> SearchState<T> {
+    fn new(
+        source: &OptionSource<T>,
+        filter: Option<&FilterFn<T>>,
+        initial_input: Option<&str>,
+        initial_value: Option<&T>,
+    ) -> Self {
+        let buf = TextBuffer::new(initial_input.unwrap_or(""));
+        let query = buf.as_string();
+        let all = source.resolve(&query);
+        let filtered = apply_filter(&query, &all, filter);
+        let cursor = initial_value
+            .and_then(|init| {
+                filtered
+                    .iter()
+                    .position(|o| !o.disabled && &o.value == init)
+            })
+            .or_else(|| filtered.iter().position(|o| !o.disabled))
+            .unwrap_or(0);
+        Self {
+            buf,
+            all,
+            filtered,
+            cursor,
+            navigating: false,
+            state: State::Initial,
+            error: String::new(),
+        }
+    }
+
+    fn refresh(&mut self, source: &OptionSource<T>, filter: Option<&FilterFn<T>>) {
+        let query = self.buf.as_string();
+        self.all = source.resolve(&query);
+        self.filtered = apply_filter(&query, &self.all, filter);
+        self.cursor = self.filtered.iter().position(|o| !o.disabled).unwrap_or(0);
+    }
+
+    fn apply_edit_key(
+        &mut self,
+        key: Key,
+        source: &OptionSource<T>,
+        filter: Option<&FilterFn<T>>,
+    ) -> bool {
+        let mut mutated = false;
+        match key {
+            Key::Backspace => {
+                self.buf.backspace();
+                mutated = true;
+            }
+            Key::Delete => {
+                self.buf.delete();
+                mutated = true;
+            }
+            Key::CtrlU => {
+                self.buf.delete_to_start();
+                mutated = true;
+            }
+            Key::Space => {
+                self.buf.insert(' ');
+                mutated = true;
+            }
+            Key::Char(ch) if !ch.is_control() => {
+                self.buf.insert(ch);
+                mutated = true;
+            }
+            Key::Left => self.buf.move_left(),
+            Key::Right => self.buf.move_right(),
+            Key::Home | Key::CtrlA => self.buf.move_home(),
+            Key::End | Key::CtrlE => self.buf.move_end(),
+            _ => return false,
+        }
+        self.navigating = false;
+        self.state = State::Active;
+        if mutated {
+            self.error.clear();
+            self.refresh(source, filter);
+        }
+        true
+    }
+
+    fn move_cursor(&mut self, forward: bool) {
+        if !self.filtered.is_empty() {
+            self.cursor = step_enabled(&self.filtered, self.cursor, forward);
+            self.navigating = true;
+            self.state = State::Active;
+            self.error.clear();
+        }
+    }
+}
+
+fn apply_filter<T: Clone>(
+    query: &str,
+    all: &[OptionItem<T>],
+    filter: Option<&FilterFn<T>>,
+) -> Vec<OptionItem<T>> {
+    all.iter()
+        .filter(|opt| match filter {
+            Some(f) => f(query, opt),
+            None => default_filter(query, opt),
+        })
+        .cloned()
+        .collect()
+}
+
+struct ActiveView<'a> {
+    has_guide: bool,
+    message: &'a str,
+    placeholder: Option<&'a str>,
+    instructions: &'a [String],
+    max_items: Option<usize>,
+}
+
+fn render_active_body<T, IO, F>(
+    io: &IO,
+    view: &ActiveView<'_>,
+    ss: &SearchState<T>,
+    style_item: F,
+) -> String
+where
+    IO: TerminalIo + ?Sized,
+    F: FnMut(&OptionItem<T>, bool) -> String,
+{
+    let (cols, rows, syms, color) = (io.columns(), io.rows(), io.symbols(), io.color());
+    let has_guide = view.has_guide;
+    let message = view.message;
+    let placeholder = view.placeholder;
+    let instructions = view.instructions;
+    let max_items = view.max_items;
+    let gray_bar = paint_one(Style::Gray, syms.bar, color);
+    let bar_style = if ss.state == State::Error {
+        Style::Yellow
+    } else {
+        Style::Cyan
+    };
+    let guide_bar = paint_one(bar_style, syms.bar, color);
+    let guide_prefix = if has_guide {
+        format!("{guide_bar}  ")
+    } else {
+        String::new()
+    };
+    let guide_end = if has_guide {
+        paint_one(bar_style, syms.bar_end, color)
+    } else {
+        String::new()
+    };
+
+    let user_input = ss.buf.as_string();
+    let search_text = if ss.navigating {
+        paint_one(Style::Dim, &user_input, color)
+    } else if user_input.is_empty() {
+        match placeholder {
+            Some(ph) => paint_one(Style::Dim, ph, color),
+            None => ss.buf.render_with_cursor(color),
+        }
+    } else {
+        ss.buf.render_with_cursor(color)
+    };
+
+    let matches = if ss.filtered.len() == ss.all.len() {
+        String::new()
+    } else {
+        let plural = if ss.filtered.len() == 1 { "" } else { "es" };
+        paint_one(
+            Style::Dim,
+            &format!(" ({} match{plural})", ss.filtered.len()),
+            color,
+        )
+    };
+
+    let mut lines = Vec::new();
+    if has_guide {
+        lines.push(gray_bar);
+    }
+    lines.push(format!("{}  {message}", syms.state_symbol(ss.state, color)));
+    if has_guide {
+        lines.push(guide_bar);
+    }
+    let sep = if search_text.is_empty() { "" } else { " " };
+    lines.push(format!(
+        "{guide_prefix}{}{sep}{search_text}{matches}",
+        paint_one(Style::Dim, "Search:", color)
+    ));
+    if ss.filtered.is_empty() && !user_input.is_empty() {
+        lines.push(format!(
+            "{guide_prefix}{}",
+            paint_one(Style::Yellow, "No matches found", color)
+        ));
+    }
+    if ss.state == State::Error && !ss.error.is_empty() {
+        lines.push(format!(
+            "{guide_prefix}{}",
+            paint_one(Style::Yellow, &ss.error, color)
+        ));
+    }
+
+    let mut footers = vec![format!("{guide_prefix}{}", instructions.join(" / "))];
+    if has_guide {
+        footers.push(guide_end);
+    }
+
+    let items = if ss.filtered.is_empty() {
+        Vec::new()
+    } else {
+        limit_options(LimitOptionsParams {
+            options: &ss.filtered,
+            cursor: ss.cursor,
+            max_items,
+            column_padding: display_width(&guide_prefix),
+            row_padding: lines.len() + footers.len(),
+            columns: cols,
+            rows,
+            color,
+            style: style_item,
+        })
+    };
+
+    for line in items {
+        lines.push(format!("{guide_prefix}{line}"));
+    }
+    lines.extend(footers);
+    lines.join("\n")
+}
+
+fn render_terminal_frame(
+    has_guide: bool,
+    message: &str,
+    state: State,
+    body: &str,
+    syms: &Symbols,
+    color: bool,
+) -> String {
+    let gray_bar = paint_one(Style::Gray, syms.bar, color);
+    let prefix = if has_guide {
+        format!("{gray_bar}  ")
+    } else {
+        String::new()
+    };
+    let head = if has_guide {
+        format!("{gray_bar}\n")
+    } else {
+        String::new()
+    };
+    format!(
+        "{head}{}  {message}\n{prefix}{body}",
+        syms.state_symbol(state, color)
+    )
+}
+
 pub struct AutocompletePrompt<T> {
     message: String,
     source: OptionSource<T>,
@@ -56,7 +309,6 @@ pub struct AutocompletePrompt<T> {
 }
 
 impl<T: Clone + PartialEq> AutocompletePrompt<T> {
-    /// Creates a new [`AutocompletePrompt<T>`].
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
@@ -72,119 +324,79 @@ impl<T: Clone + PartialEq> AutocompletePrompt<T> {
         }
     }
 
-    /// Sets static options for autocomplete.
     pub fn options(mut self, options: impl IntoIterator<Item = OptionItem<T>>) -> Self {
         self.source = OptionSource::Static(options.into_iter().collect());
         self
     }
 
-    /// Sets a dynamic options provider invoked with the current search input.
     pub fn options_fn(mut self, f: impl Fn(&str) -> Vec<OptionItem<T>> + 'static) -> Self {
         self.source = OptionSource::Dynamic(Box::new(f));
         self
     }
 
-    /// Sets placeholder text shown when the search input is empty.
     pub fn placeholder(mut self, placeholder: impl Into<String>) -> Self {
         self.placeholder = Some(placeholder.into());
         self
     }
 
-    /// Sets the initially focused option by value.
     pub fn initial_value(mut self, value: T) -> Self {
         self.initial_value = Some(value);
         self
     }
 
-    /// Pre-populates the search input field.
     pub fn initial_user_input(mut self, input: impl Into<String>) -> Self {
         self.initial_user_input = Some(input.into());
         self
     }
 
-    /// Sets the maximum visible suggestions in the sliding window.
     pub fn max_items(mut self, max: usize) -> Self {
         self.max_items = Some(max);
         self
     }
 
-    /// Enables completing the search text to the focused option's label on `Tab`.
     pub fn complete_on_tab(mut self, enabled: bool) -> Self {
         self.complete_on_tab = enabled;
         self
     }
 
-    /// Overrides the matching predicate used to filter options.
     pub fn filter(mut self, f: impl Fn(&str, &OptionItem<T>) -> bool + 'static) -> Self {
         self.filter = Some(Box::new(f));
         self
     }
 
-    /// Attaches a validation closure checked on submit.
     pub fn validate(mut self, f: impl Fn(Option<&T>) -> Result<(), String> + 'static) -> Self {
         self.validate = Some(Box::new(f));
         self
     }
 
-    /// Overrides whether the vertical guide rail is shown.
     pub fn with_guide(mut self, enabled: bool) -> Self {
         self.with_guide = Some(enabled);
         self
     }
 
-    /// Runs the prompt against the live terminal.
     pub fn interact(self) -> PromptResult<T> {
         let mut term = LiveTerminal::enter()?;
         self.interact_with(&mut term)
     }
 
-    /// Runs the prompt against a custom [`TerminalIo`].
     pub fn interact_with<IO: TerminalIo + ?Sized>(self, io: &mut IO) -> PromptResult<T> {
-        let mut buf = TextBuffer::new(self.initial_user_input.as_deref().unwrap_or(""));
-        let mut state = State::Initial;
-        let mut is_navigating = false;
-        let mut error_msg = String::new();
+        let mut ss = SearchState::new(
+            &self.source,
+            self.filter.as_ref(),
+            self.initial_user_input.as_deref(),
+            self.initial_value.as_ref(),
+        );
         let mut renderer = FrameRenderer::new();
 
-        let mut all_options = self.source.resolve(&buf.as_string());
-        let mut filtered = self.filter_options(&buf.as_string(), &all_options);
-        let mut cursor = self
-            .initial_value
-            .as_ref()
-            .and_then(|init| {
-                filtered
-                    .iter()
-                    .position(|o| !o.disabled && &o.value == init)
-            })
-            .or_else(|| filtered.iter().position(|o| !o.disabled))
-            .unwrap_or(0);
-
         loop {
-            let frame = self.render(
-                io,
-                state,
-                &buf,
-                is_navigating,
-                &all_options,
-                &filtered,
-                cursor,
-                &error_msg,
-            );
+            let frame = self.render(io, &ss);
             renderer.draw(io, &frame)?;
 
             let key = match io.read_key() {
                 Ok(k) => k,
                 Err(PromptError::Cancelled) => {
-                    let frame = self.render(
-                        io,
-                        State::Cancel,
-                        &buf,
-                        is_navigating,
-                        &all_options,
-                        &filtered,
-                        cursor,
-                        "",
-                    );
+                    ss.state = State::Cancel;
+                    let frame = self.render(io, &ss);
                     renderer.draw(io, &frame)?;
                     return Err(PromptError::Cancelled);
                 }
@@ -193,327 +405,108 @@ impl<T: Clone + PartialEq> AutocompletePrompt<T> {
 
             match key {
                 Key::CtrlC | Key::CtrlD | Key::Escape => {
-                    let frame = self.render(
-                        io,
-                        State::Cancel,
-                        &buf,
-                        is_navigating,
-                        &all_options,
-                        &filtered,
-                        cursor,
-                        "",
-                    );
+                    ss.state = State::Cancel;
+                    let frame = self.render(io, &ss);
                     renderer.draw(io, &frame)?;
                     return Err(PromptError::Cancelled);
                 }
-                Key::Up => {
-                    if !filtered.is_empty() {
-                        cursor = step_enabled(&filtered, cursor, false);
-                        is_navigating = true;
-                        state = State::Active;
-                        error_msg.clear();
-                    }
-                }
-                Key::Down => {
-                    if !filtered.is_empty() {
-                        cursor = step_enabled(&filtered, cursor, true);
-                        is_navigating = true;
-                        state = State::Active;
-                        error_msg.clear();
-                    }
-                }
+                Key::Up => ss.move_cursor(false),
+                Key::Down => ss.move_cursor(true),
                 Key::Tab if self.complete_on_tab => {
-                    if let Some(opt) = filtered.get(cursor)
+                    if let Some(opt) = ss.filtered.get(ss.cursor)
                         && !opt.disabled
                     {
-                        buf.set(&opt.label);
-                        is_navigating = false;
-                        state = State::Active;
-                        error_msg.clear();
-                        all_options = self.source.resolve(&buf.as_string());
-                        filtered = self.filter_options(&buf.as_string(), &all_options);
-                        cursor = filtered.iter().position(|o| !o.disabled).unwrap_or(0);
+                        ss.buf.set(&opt.label);
+                        ss.navigating = false;
+                        ss.state = State::Active;
+                        ss.error.clear();
+                        ss.refresh(&self.source, self.filter.as_ref());
                     }
                 }
                 Key::Enter => {
-                    let selected_opt = filtered.get(cursor).filter(|o| !o.disabled);
+                    let selected = ss.filtered.get(ss.cursor).filter(|o| !o.disabled);
                     if let Some(validate) = &self.validate
-                        && let Err(err) = validate(selected_opt.map(|o| &o.value))
+                        && let Err(err) = validate(selected.map(|o| &o.value))
                     {
-                        state = State::Error;
-                        error_msg = err;
+                        ss.state = State::Error;
+                        ss.error = err;
                         continue;
                     }
-                    if let Some(opt) = selected_opt {
+                    if let Some(opt) = selected {
                         let chosen = opt.value.clone();
-                        let frame = self.render(
-                            io,
-                            State::Submit,
-                            &buf,
-                            is_navigating,
-                            &all_options,
-                            &filtered,
-                            cursor,
-                            "",
-                        );
+                        ss.state = State::Submit;
+                        let frame = self.render(io, &ss);
                         renderer.draw(io, &frame)?;
                         return Ok(chosen);
                     }
-                    state = State::Error;
-                    "No matching option selected".clone_into(&mut error_msg);
+                    ss.state = State::Error;
+                    "No matching option selected".clone_into(&mut ss.error);
                 }
-                Key::Backspace => {
-                    buf.backspace();
-                    is_navigating = false;
-                    state = State::Active;
-                    error_msg.clear();
-                    all_options = self.source.resolve(&buf.as_string());
-                    filtered = self.filter_options(&buf.as_string(), &all_options);
-                    cursor = filtered.iter().position(|o| !o.disabled).unwrap_or(0);
+                other => {
+                    ss.apply_edit_key(other, &self.source, self.filter.as_ref());
                 }
-                Key::Delete => {
-                    buf.delete();
-                    is_navigating = false;
-                    state = State::Active;
-                    error_msg.clear();
-                    all_options = self.source.resolve(&buf.as_string());
-                    filtered = self.filter_options(&buf.as_string(), &all_options);
-                    cursor = filtered.iter().position(|o| !o.disabled).unwrap_or(0);
-                }
-                Key::Left => {
-                    buf.move_left();
-                    is_navigating = false;
-                    state = State::Active;
-                }
-                Key::Right => {
-                    buf.move_right();
-                    is_navigating = false;
-                    state = State::Active;
-                }
-                Key::Home | Key::CtrlA => {
-                    buf.move_home();
-                    is_navigating = false;
-                    state = State::Active;
-                }
-                Key::End | Key::CtrlE => {
-                    buf.move_end();
-                    is_navigating = false;
-                    state = State::Active;
-                }
-                Key::CtrlU => {
-                    buf.delete_to_start();
-                    is_navigating = false;
-                    state = State::Active;
-                    error_msg.clear();
-                    all_options = self.source.resolve(&buf.as_string());
-                    filtered = self.filter_options(&buf.as_string(), &all_options);
-                    cursor = filtered.iter().position(|o| !o.disabled).unwrap_or(0);
-                }
-                Key::Space => {
-                    buf.insert(' ');
-                    is_navigating = false;
-                    state = State::Active;
-                    error_msg.clear();
-                    all_options = self.source.resolve(&buf.as_string());
-                    filtered = self.filter_options(&buf.as_string(), &all_options);
-                    cursor = filtered.iter().position(|o| !o.disabled).unwrap_or(0);
-                }
-                Key::Char(ch) if !ch.is_control() => {
-                    buf.insert(ch);
-                    is_navigating = false;
-                    state = State::Active;
-                    error_msg.clear();
-                    all_options = self.source.resolve(&buf.as_string());
-                    filtered = self.filter_options(&buf.as_string(), &all_options);
-                    cursor = filtered.iter().position(|o| !o.disabled).unwrap_or(0);
-                }
-                _ => {}
             }
         }
     }
 
-    fn filter_options(&self, query: &str, all: &[OptionItem<T>]) -> Vec<OptionItem<T>> {
-        all.iter()
-            .filter(|opt| match &self.filter {
-                Some(f) => f(query, opt),
-                None => default_filter(query, opt),
-            })
-            .cloned()
-            .collect()
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn render<IO: TerminalIo + ?Sized>(
-        &self,
-        io: &IO,
-        state: State,
-        buf: &TextBuffer,
-        is_navigating: bool,
-        all_options: &[OptionItem<T>],
-        filtered: &[OptionItem<T>],
-        cursor: usize,
-        error: &str,
-    ) -> String {
+    fn render<IO: TerminalIo + ?Sized>(&self, io: &IO, ss: &SearchState<T>) -> String {
         let has_guide = self.with_guide.unwrap_or_else(|| settings().with_guide);
         let syms = io.symbols();
         let color = io.color();
-        let cols = io.columns();
-        let rows = io.rows();
-        let gray_bar = paint_one(Style::Gray, syms.bar, color);
-        let user_input = buf.as_string();
-
-        let mut headings: Vec<String> = Vec::new();
-        if has_guide {
-            headings.push(gray_bar.clone());
-        }
-        headings.push(format!(
-            "{}  {}",
-            syms.state_symbol(state, color),
-            self.message
-        ));
-
-        match state {
+        match ss.state {
             State::Submit => {
-                let prefix = if has_guide {
-                    format!("{gray_bar}  ")
-                } else {
-                    String::new()
-                };
-                let selected_label = filtered
-                    .get(cursor)
+                let label = ss
+                    .filtered
+                    .get(ss.cursor)
                     .map(|o| paint_one(Style::Dim, &o.label, color))
                     .unwrap_or_default();
-                headings.push(format!("{prefix}{selected_label}"));
-                headings.join("\n")
+                render_terminal_frame(
+                    has_guide,
+                    &self.message,
+                    State::Submit,
+                    &label,
+                    &syms,
+                    color,
+                )
             }
             State::Cancel => {
-                let prefix = if has_guide {
-                    format!("{gray_bar}  ")
-                } else {
-                    String::new()
-                };
-                let cancelled = if user_input.trim().is_empty() {
+                let input = ss.buf.as_string();
+                let text = if input.trim().is_empty() {
                     String::new()
                 } else {
-                    paint(&[Style::Strikethrough, Style::Dim], &user_input, color)
+                    paint(&[Style::Strikethrough, Style::Dim], &input, color)
                 };
-                headings.push(format!("{prefix}{cancelled}"));
-                headings.join("\n")
+                render_terminal_frame(has_guide, &self.message, State::Cancel, &text, &syms, color)
             }
-            State::Initial | State::Active | State::Error | State::Validating => {
-                let bar_style = if state == State::Error {
-                    Style::Yellow
-                } else {
-                    Style::Cyan
-                };
-                let guide_bar = paint_one(bar_style, syms.bar, color);
-                let guide_prefix = if has_guide {
-                    format!("{guide_bar}  ")
-                } else {
-                    String::new()
-                };
-                let guide_end = if has_guide {
-                    paint_one(bar_style, syms.bar_end, color)
-                } else {
-                    String::new()
-                };
-
-                let search_text = if is_navigating {
-                    if user_input.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" {}", paint_one(Style::Dim, &user_input, color))
-                    }
-                } else if user_input.is_empty() {
-                    if let Some(ph) = &self.placeholder {
-                        format!(" {}", paint_one(Style::Dim, ph, color))
-                    } else {
-                        format!(" {}", buf.render_with_cursor(color))
-                    }
-                } else {
-                    format!(" {}", buf.render_with_cursor(color))
-                };
-
-                let matches = if filtered.len() == all_options.len() {
-                    String::new()
-                } else {
-                    let plural = if filtered.len() == 1 { "" } else { "es" };
-                    paint_one(
-                        Style::Dim,
-                        &format!(" ({} match{plural})", filtered.len()),
-                        color,
-                    )
-                };
-
-                if has_guide {
-                    headings.push(guide_bar);
-                }
-                headings.push(format!(
-                    "{guide_prefix}{}{search_text}{matches}",
-                    paint_one(Style::Dim, "Search:", color)
-                ));
-                if filtered.is_empty() && !user_input.is_empty() {
-                    headings.push(format!(
-                        "{guide_prefix}{}",
-                        paint_one(Style::Yellow, "No matches found", color)
-                    ));
-                }
-                if state == State::Error && !error.is_empty() {
-                    headings.push(format!(
-                        "{guide_prefix}{}",
-                        paint_one(Style::Yellow, error, color)
-                    ));
-                }
-
-                let mut instructions =
-                    vec![format!("{} to select", paint_one(Style::Dim, "↑/↓", color))];
+            _ => {
+                let mut instructions = vec![format!(
+                    "{} select",
+                    paint_one(Style::Dim, "up/down:", color)
+                )];
                 if self.complete_on_tab {
-                    instructions.push(format!("{} complete", paint_one(Style::Dim, "Tab:", color)));
+                    instructions.push(format!("{} complete", paint_one(Style::Dim, "tab:", color)));
                 }
                 instructions.push(format!(
                     "{} confirm",
-                    paint_one(Style::Dim, "Enter:", color)
+                    paint_one(Style::Dim, "enter:", color)
                 ));
-                instructions.push(format!(
-                    "{} to search",
-                    paint_one(Style::Dim, "Type:", color)
-                ));
+                instructions.push(format!("{} search", paint_one(Style::Dim, "type:", color)));
 
-                let mut footers = vec![format!("{guide_prefix}{}", instructions.join(" • "))];
-                if has_guide {
-                    footers.push(guide_end);
-                }
-
-                let display_options = if filtered.is_empty() {
-                    Vec::new()
-                } else {
-                    limit_options(LimitOptionsParams {
-                        options: filtered,
-                        cursor,
-                        max_items: self.max_items,
-                        column_padding: display_width(&guide_prefix),
-                        row_padding: headings.len() + footers.len(),
-                        columns: cols,
-                        rows,
-                        color,
-                        style: |option, active| {
-                            format_autocomplete_option(option, active, &syms, color)
-                        },
-                    })
+                let view = ActiveView {
+                    has_guide,
+                    message: &self.message,
+                    placeholder: self.placeholder.as_deref(),
+                    instructions: &instructions,
+                    max_items: self.max_items,
                 };
-
-                let mut out = headings;
-                for line in display_options {
-                    out.push(format!("{guide_prefix}{line}"));
-                }
-                out.extend(footers);
-                out.join("\n")
+                render_active_body(io, &view, ss, |option, active| {
+                    format_single_option(option, active, &syms, color)
+                })
             }
         }
     }
 }
 
-/// Builder for a searchable multi-select autocomplete prompt (`autocompleteMultiselect`).
 pub struct AutocompleteMultiSelectPrompt<T> {
     message: String,
     source: OptionSource<T>,
@@ -528,7 +521,6 @@ pub struct AutocompleteMultiSelectPrompt<T> {
 }
 
 impl<T: Clone + PartialEq> AutocompleteMultiSelectPrompt<T> {
-    /// Creates a new [`AutocompleteMultiSelectPrompt<T>`] (`required = false` by default).
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
@@ -544,113 +536,80 @@ impl<T: Clone + PartialEq> AutocompleteMultiSelectPrompt<T> {
         }
     }
 
-    /// Sets static options.
     pub fn options(mut self, options: impl IntoIterator<Item = OptionItem<T>>) -> Self {
         self.source = OptionSource::Static(options.into_iter().collect());
         self
     }
 
-    /// Sets a dynamic options provider.
     pub fn options_fn(mut self, f: impl Fn(&str) -> Vec<OptionItem<T>> + 'static) -> Self {
         self.source = OptionSource::Dynamic(Box::new(f));
         self
     }
 
-    /// Sets placeholder text for the search box.
     pub fn placeholder(mut self, placeholder: impl Into<String>) -> Self {
         self.placeholder = Some(placeholder.into());
         self
     }
 
-    /// Sets initially selected values.
     pub fn initial_values(mut self, values: impl IntoIterator<Item = T>) -> Self {
         self.initial_values.extend(values);
         self
     }
 
-    /// Pre-populates the search field.
     pub fn initial_user_input(mut self, input: impl Into<String>) -> Self {
         self.initial_user_input = Some(input.into());
         self
     }
 
-    /// Requires at least one selected option when `true` (default: `false`).
     pub fn required(mut self, required: bool) -> Self {
         self.required = required;
         self
     }
 
-    /// Sets maximum visible items in the sliding window.
     pub fn max_items(mut self, max: usize) -> Self {
         self.max_items = Some(max);
         self
     }
 
-    /// Overrides the filter predicate.
     pub fn filter(mut self, f: impl Fn(&str, &OptionItem<T>) -> bool + 'static) -> Self {
         self.filter = Some(Box::new(f));
         self
     }
 
-    /// Attaches a custom validation closure.
     pub fn validate(mut self, f: impl Fn(&[T]) -> Result<(), String> + 'static) -> Self {
         self.validate = Some(Box::new(f));
         self
     }
 
-    /// Overrides whether the vertical guide rail is shown.
     pub fn with_guide(mut self, enabled: bool) -> Self {
         self.with_guide = Some(enabled);
         self
     }
 
-    /// Runs the prompt against the live terminal.
     pub fn interact(self) -> PromptResult<Vec<T>> {
         let mut term = LiveTerminal::enter()?;
         self.interact_with(&mut term)
     }
 
-    /// Runs the prompt against a custom [`TerminalIo`].
     pub fn interact_with<IO: TerminalIo + ?Sized>(self, io: &mut IO) -> PromptResult<Vec<T>> {
-        let mut buf = TextBuffer::new(self.initial_user_input.as_deref().unwrap_or(""));
-        let mut selected_values = self.initial_values.clone();
-        let mut state = State::Initial;
-        let mut is_navigating = false;
-        let mut error_msg = String::new();
+        let mut ss = SearchState::new(
+            &self.source,
+            self.filter.as_ref(),
+            self.initial_user_input.as_deref(),
+            None,
+        );
+        let mut selected = self.initial_values.clone();
         let mut renderer = FrameRenderer::new();
 
-        let mut all_options = self.source.resolve(&buf.as_string());
-        let mut filtered = self.filter_options(&buf.as_string(), &all_options);
-        let mut cursor = filtered.iter().position(|o| !o.disabled).unwrap_or(0);
-
         loop {
-            let frame = self.render(
-                io,
-                state,
-                &buf,
-                is_navigating,
-                &all_options,
-                &filtered,
-                cursor,
-                &selected_values,
-                &error_msg,
-            );
+            let frame = self.render(io, &ss, &selected);
             renderer.draw(io, &frame)?;
 
             let key = match io.read_key() {
                 Ok(k) => k,
                 Err(PromptError::Cancelled) => {
-                    let frame = self.render(
-                        io,
-                        State::Cancel,
-                        &buf,
-                        is_navigating,
-                        &all_options,
-                        &filtered,
-                        cursor,
-                        &selected_values,
-                        "",
-                    );
+                    ss.state = State::Cancel;
+                    let frame = self.render(io, &ss, &selected);
                     renderer.draw(io, &frame)?;
                     return Err(PromptError::Cancelled);
                 }
@@ -659,327 +618,100 @@ impl<T: Clone + PartialEq> AutocompleteMultiSelectPrompt<T> {
 
             match key {
                 Key::CtrlC | Key::CtrlD | Key::Escape => {
-                    let frame = self.render(
-                        io,
-                        State::Cancel,
-                        &buf,
-                        is_navigating,
-                        &all_options,
-                        &filtered,
-                        cursor,
-                        &selected_values,
-                        "",
-                    );
+                    ss.state = State::Cancel;
+                    let frame = self.render(io, &ss, &selected);
                     renderer.draw(io, &frame)?;
                     return Err(PromptError::Cancelled);
                 }
-                Key::Up => {
-                    if !filtered.is_empty() {
-                        cursor = step_enabled(&filtered, cursor, false);
-                        is_navigating = true;
-                        state = State::Active;
-                        error_msg.clear();
-                    }
-                }
-                Key::Down => {
-                    if !filtered.is_empty() {
-                        cursor = step_enabled(&filtered, cursor, true);
-                        is_navigating = true;
-                        state = State::Active;
-                        error_msg.clear();
-                    }
-                }
+                Key::Up => ss.move_cursor(false),
+                Key::Down => ss.move_cursor(true),
                 Key::Tab => {
-                    toggle_focused(&filtered, cursor, &mut selected_values);
-                    state = State::Active;
-                    error_msg.clear();
+                    toggle_focused(&ss.filtered, ss.cursor, &mut selected);
+                    ss.state = State::Active;
+                    ss.error.clear();
                 }
-                Key::Space if is_navigating => {
-                    toggle_focused(&filtered, cursor, &mut selected_values);
-                    state = State::Active;
-                    error_msg.clear();
+                Key::Space if ss.navigating => {
+                    toggle_focused(&ss.filtered, ss.cursor, &mut selected);
+                    ss.state = State::Active;
+                    ss.error.clear();
                 }
                 Key::Enter => {
-                    if self.required && selected_values.is_empty() {
-                        state = State::Error;
-                        "Please select at least one item".clone_into(&mut error_msg);
+                    if self.required && selected.is_empty() {
+                        ss.state = State::Error;
+                        "Please select at least one item".clone_into(&mut ss.error);
                         continue;
                     }
                     if let Some(validate) = &self.validate
-                        && let Err(err) = validate(&selected_values)
+                        && let Err(err) = validate(&selected)
                     {
-                        state = State::Error;
-                        error_msg = err;
+                        ss.state = State::Error;
+                        ss.error = err;
                         continue;
                     }
-                    let frame = self.render(
-                        io,
-                        State::Submit,
-                        &buf,
-                        is_navigating,
-                        &all_options,
-                        &filtered,
-                        cursor,
-                        &selected_values,
-                        "",
-                    );
+                    ss.state = State::Submit;
+                    let frame = self.render(io, &ss, &selected);
                     renderer.draw(io, &frame)?;
-                    return Ok(selected_values);
+                    return Ok(selected);
                 }
-                Key::Backspace => {
-                    buf.backspace();
-                    is_navigating = false;
-                    state = State::Active;
-                    error_msg.clear();
-                    all_options = self.source.resolve(&buf.as_string());
-                    filtered = self.filter_options(&buf.as_string(), &all_options);
-                    cursor = filtered.iter().position(|o| !o.disabled).unwrap_or(0);
+                other => {
+                    ss.apply_edit_key(other, &self.source, self.filter.as_ref());
                 }
-                Key::Delete => {
-                    buf.delete();
-                    is_navigating = false;
-                    state = State::Active;
-                    error_msg.clear();
-                    all_options = self.source.resolve(&buf.as_string());
-                    filtered = self.filter_options(&buf.as_string(), &all_options);
-                    cursor = filtered.iter().position(|o| !o.disabled).unwrap_or(0);
-                }
-                Key::Left => {
-                    buf.move_left();
-                    is_navigating = false;
-                    state = State::Active;
-                }
-                Key::Right => {
-                    buf.move_right();
-                    is_navigating = false;
-                    state = State::Active;
-                }
-                Key::Space => {
-                    buf.insert(' ');
-                    is_navigating = false;
-                    state = State::Active;
-                    error_msg.clear();
-                    all_options = self.source.resolve(&buf.as_string());
-                    filtered = self.filter_options(&buf.as_string(), &all_options);
-                    cursor = filtered.iter().position(|o| !o.disabled).unwrap_or(0);
-                }
-                Key::Char(ch) if !ch.is_control() => {
-                    buf.insert(ch);
-                    is_navigating = false;
-                    state = State::Active;
-                    error_msg.clear();
-                    all_options = self.source.resolve(&buf.as_string());
-                    filtered = self.filter_options(&buf.as_string(), &all_options);
-                    cursor = filtered.iter().position(|o| !o.disabled).unwrap_or(0);
-                }
-                _ => {}
             }
         }
     }
 
-    fn filter_options(&self, query: &str, all: &[OptionItem<T>]) -> Vec<OptionItem<T>> {
-        all.iter()
-            .filter(|opt| match &self.filter {
-                Some(f) => f(query, opt),
-                None => default_filter(query, opt),
-            })
-            .cloned()
-            .collect()
-    }
-
-    #[allow(clippy::too_many_arguments)]
     fn render<IO: TerminalIo + ?Sized>(
         &self,
         io: &IO,
-        state: State,
-        buf: &TextBuffer,
-        is_navigating: bool,
-        all_options: &[OptionItem<T>],
-        filtered: &[OptionItem<T>],
-        cursor: usize,
-        selected_values: &[T],
-        error: &str,
+        ss: &SearchState<T>,
+        selected: &[T],
     ) -> String {
         let has_guide = self.with_guide.unwrap_or_else(|| settings().with_guide);
         let syms = io.symbols();
         let color = io.color();
-        let cols = io.columns();
-        let rows = io.rows();
-        let gray_bar = paint_one(Style::Gray, syms.bar, color);
-        let user_input = buf.as_string();
-
-        let title = format!(
-            "{}{}  {}\n",
-            if has_guide {
-                format!("{gray_bar}\n")
-            } else {
-                String::new()
-            },
-            syms.state_symbol(state, color),
-            self.message
-        );
-
-        match state {
+        match ss.state {
             State::Submit => {
-                let prefix = if has_guide {
-                    format!("{gray_bar}  ")
-                } else {
-                    String::new()
-                };
-                format!(
-                    "{title}{prefix}{}",
-                    paint_one(
-                        Style::Dim,
-                        &format!("{} items selected", selected_values.len()),
-                        color
-                    )
-                )
+                let text = paint_one(
+                    Style::Dim,
+                    &format!("{} items selected", selected.len()),
+                    color,
+                );
+                render_terminal_frame(has_guide, &self.message, State::Submit, &text, &syms, color)
             }
             State::Cancel => {
-                let prefix = if has_guide {
-                    format!("{gray_bar}  ")
-                } else {
-                    String::new()
-                };
-                format!(
-                    "{title}{prefix}{}",
-                    paint(&[Style::Strikethrough, Style::Dim], &user_input, color)
-                )
+                let text = paint(
+                    &[Style::Strikethrough, Style::Dim],
+                    &ss.buf.as_string(),
+                    color,
+                );
+                render_terminal_frame(has_guide, &self.message, State::Cancel, &text, &syms, color)
             }
-            State::Initial | State::Active | State::Error | State::Validating => {
-                let bar_style = if state == State::Error {
-                    Style::Yellow
-                } else {
-                    Style::Cyan
-                };
-                let guide_bar = paint_one(bar_style, syms.bar, color);
-                let guide_prefix = if has_guide {
-                    format!("{guide_bar}  ")
-                } else {
-                    String::new()
-                };
-                let guide_end = if has_guide {
-                    paint_one(bar_style, syms.bar_end, color)
-                } else {
-                    String::new()
-                };
-
-                let search_text = if is_navigating {
-                    paint_one(Style::Dim, &user_input, color)
-                } else if user_input.is_empty() {
-                    if let Some(ph) = &self.placeholder {
-                        paint_one(Style::Dim, ph, color)
-                    } else {
-                        buf.render_with_cursor(color)
-                    }
-                } else {
-                    buf.render_with_cursor(color)
-                };
-
-                let matches = if filtered.len() == all_options.len() {
-                    String::new()
-                } else {
-                    let plural = if filtered.len() == 1 { "" } else { "es" };
-                    paint_one(
-                        Style::Dim,
-                        &format!(" ({} match{plural})", filtered.len()),
-                        color,
-                    )
-                };
-
-                let mut header_lines: Vec<String> = title
-                    .trim_end_matches('\n')
-                    .split('\n')
-                    .map(ToOwned::to_owned)
-                    .collect();
-                if has_guide {
-                    header_lines.push(guide_bar);
-                }
-                header_lines.push(format!(
-                    "{guide_prefix}{} {search_text}{matches}",
-                    paint_one(Style::Dim, "Search:", color)
-                ));
-                if filtered.is_empty() && !user_input.is_empty() {
-                    header_lines.push(format!(
-                        "{guide_prefix}{}",
-                        paint_one(Style::Yellow, "No matches found", color)
-                    ));
-                }
-                if state == State::Error && !error.is_empty() {
-                    header_lines.push(format!(
-                        "{guide_prefix}{}",
-                        paint_one(Style::Yellow, error, color)
-                    ));
-                }
-
-                let toggle_key = if is_navigating { "Space/Tab:" } else { "Tab:" };
+            _ => {
+                let toggle = if ss.navigating { "space/tab:" } else { "tab:" };
                 let instructions = [
-                    format!("{} to navigate", paint_one(Style::Dim, "↑/↓", color)),
-                    format!("{} select", paint_one(Style::Dim, toggle_key, color)),
-                    format!("{} confirm", paint_one(Style::Dim, "Enter:", color)),
-                    format!("{} to search", paint_one(Style::Dim, "Type:", color)),
+                    format!("{} navigate", paint_one(Style::Dim, "up/down:", color)),
+                    format!("{} select", paint_one(Style::Dim, toggle, color)),
+                    format!("{} confirm", paint_one(Style::Dim, "enter:", color)),
+                    format!("{} search", paint_one(Style::Dim, "type:", color)),
                 ];
-                let mut footer_lines = vec![format!("{guide_prefix}{}", instructions.join(" • "))];
-                if has_guide {
-                    footer_lines.push(guide_end);
-                }
-
-                let focused_val = filtered.get(cursor).map(|o| &o.value);
-                let display_options = if filtered.is_empty() {
-                    Vec::new()
-                } else {
-                    limit_options(LimitOptionsParams {
-                        options: filtered,
-                        cursor,
-                        max_items: self.max_items,
-                        column_padding: display_width(&guide_prefix),
-                        row_padding: header_lines.len() + footer_lines.len(),
-                        columns: cols,
-                        rows,
-                        color,
-                        style: |option, active| {
-                            format_autocomplete_multi_option(
-                                option,
-                                active,
-                                selected_values,
-                                focused_val,
-                                &syms,
-                                color,
-                            )
-                        },
-                    })
+                let focused = ss.filtered.get(ss.cursor).map(|o| &o.value);
+                let view = ActiveView {
+                    has_guide,
+                    message: &self.message,
+                    placeholder: self.placeholder.as_deref(),
+                    instructions: &instructions,
+                    max_items: self.max_items,
                 };
-
-                let mut out = header_lines;
-                for line in display_options {
-                    out.push(format!("{guide_prefix}{line}"));
-                }
-                out.extend(footer_lines);
-                out.join("\n")
+                render_active_body(io, &view, ss, |option, active| {
+                    format_multi_option(option, active, selected, focused, &syms, color)
+                })
             }
         }
     }
 }
 
 fn step_enabled<T>(options: &[OptionItem<T>], current: usize, forward: bool) -> usize {
-    if options.is_empty() || options.iter().all(|o| o.disabled) {
-        return 0;
-    }
-    let len = options.len();
-    let mut idx = current.min(len.saturating_sub(1));
-    for _ in 0..len {
-        idx = if forward {
-            (idx + 1) % len
-        } else if idx == 0 {
-            len - 1
-        } else {
-            idx - 1
-        };
-        if !options[idx].disabled {
-            return idx;
-        }
-    }
-    current.min(len.saturating_sub(1))
+    step_index(options.len(), current, forward, |i| !options[i].disabled)
 }
 
 fn toggle_focused<T: Clone + PartialEq>(
@@ -998,7 +730,7 @@ fn toggle_focused<T: Clone + PartialEq>(
     }
 }
 
-fn format_autocomplete_option<T>(
+fn format_single_option<T>(
     option: &OptionItem<T>,
     active: bool,
     syms: &Symbols,
@@ -1031,16 +763,16 @@ fn format_autocomplete_option<T>(
     }
 }
 
-fn format_autocomplete_multi_option<T: PartialEq>(
+fn format_multi_option<T: PartialEq>(
     option: &OptionItem<T>,
     active: bool,
-    selected_values: &[T],
-    focused_value: Option<&T>,
+    selected: &[T],
+    focused: Option<&T>,
     syms: &Symbols,
     color: bool,
 ) -> String {
-    let is_selected = selected_values.contains(&option.value);
-    let hint = if focused_value == Some(&option.value) {
+    let is_selected = selected.contains(&option.value);
+    let hint = if focused == Some(&option.value) {
         option
             .hint
             .as_deref()
@@ -1068,13 +800,10 @@ fn format_autocomplete_multi_option<T: PartialEq>(
     }
 }
 
-/// Creates a searchable single-select [`AutocompletePrompt<T>`], mirroring `autocomplete()` in `@clack/prompts`.
 pub fn autocomplete<T: Clone + PartialEq>(message: impl Into<String>) -> AutocompletePrompt<T> {
     AutocompletePrompt::new(message)
 }
 
-/// Creates a searchable multi-select [`AutocompleteMultiSelectPrompt<T>`],
-/// mirroring `autocompleteMultiselect()` in `@clack/prompts`.
 pub fn autocomplete_multiselect<T: Clone + PartialEq>(
     message: impl Into<String>,
 ) -> AutocompleteMultiSelectPrompt<T> {

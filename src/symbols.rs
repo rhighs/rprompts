@@ -1,27 +1,15 @@
-//! Prompt lifecycle states and Unicode/ASCII symbols matching `@clack/prompts`.
-
 use crate::ansi::{Style, paint_one, use_color};
 
-/// Lifecycle state of an interactive prompt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
-    /// Initial state before the first user keystroke.
     Initial,
-    /// Prompt is active and receiving input.
     Active,
-    /// Prompt is validating submitted input.
     Validating,
-    /// Last submission failed validation; prompt displays an error message.
     Error,
-    /// User confirmed and submitted the value.
     Submit,
-    /// User canceled the prompt.
     Cancel,
 }
 
-/// Detects whether the current terminal supports Unicode box-drawing and geometric glyphs.
-///
-/// Matches the detection heuristics of `is-unicode-supported` used by `@clack/prompts`.
 pub fn is_unicode_supported() -> bool {
     #[cfg(not(windows))]
     {
@@ -39,67 +27,36 @@ pub fn is_unicode_supported() -> bool {
     }
 }
 
-/// Complete symbol table for Clack guides, controls, and status icons.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Symbols {
-    /// Active step glyph (`◆` / `*`).
     pub step_active: &'static str,
-    /// Canceled step glyph (`■` / `x`).
     pub step_cancel: &'static str,
-    /// Error step glyph (`▲` / `x`).
     pub step_error: &'static str,
-    /// Submitted step glyph (`◇` / `o`).
     pub step_submit: &'static str,
-
-    /// Top guide bar start (`┌` / `T`).
     pub bar_start: &'static str,
-    /// Vertical guide bar (`│` / `|`).
     pub bar: &'static str,
-    /// Bottom guide bar end (`└` / `—`).
     pub bar_end: &'static str,
-    /// Top-right square corner (`┐` / `T`).
     pub bar_start_right: &'static str,
-    /// Bottom-right square corner (`┘` / `—`).
     pub bar_end_right: &'static str,
-
-    /// Selected radio indicator (`●` / `>`).
     pub radio_active: &'static str,
-    /// Unselected radio indicator (`○` / ` `).
     pub radio_inactive: &'static str,
-    /// Focused unselected checkbox (`◻` / `[•]`).
     pub checkbox_active: &'static str,
-    /// Selected checkbox (`◼` / `[+]`).
     pub checkbox_selected: &'static str,
-    /// Unfocused unselected checkbox (`◻` / `[ ]`).
     pub checkbox_inactive: &'static str,
-    /// Default password masking character (`▪` / `•`).
     pub password_mask: &'static str,
-
-    /// Horizontal bar (`─` / `-`).
     pub bar_h: &'static str,
-    /// Rounded top-right corner (`╮` / `+`).
     pub corner_top_right: &'static str,
-    /// Guide left T-connector (`├` / `+`).
     pub connect_left: &'static str,
-    /// Rounded bottom-right corner (`╯` / `+`).
     pub corner_bottom_right: &'static str,
-    /// Rounded bottom-left corner (`╰` / `+`).
     pub corner_bottom_left: &'static str,
-    /// Rounded top-left corner (`╭` / `+`).
     pub corner_top_left: &'static str,
-
-    /// Info icon (`●` / `•`).
     pub info: &'static str,
-    /// Success icon (`◆` / `*`).
     pub success: &'static str,
-    /// Warning icon (`▲` / `!`).
     pub warn: &'static str,
-    /// Error icon (`■` / `x`).
     pub error: &'static str,
 }
 
 impl Symbols {
-    /// Full Unicode Clack glyph set.
     pub const UNICODE: Self = Self {
         step_active: "◆",
         step_cancel: "■",
@@ -128,7 +85,6 @@ impl Symbols {
         error: "■",
     };
 
-    /// ASCII fallback glyph set matching `@clack/prompts`.
     pub const ASCII: Self = Self {
         step_active: "*",
         step_cancel: "x",
@@ -136,38 +92,35 @@ impl Symbols {
         step_submit: "o",
         bar_start: "T",
         bar: "|",
-        bar_end: "—",
+        bar_end: "-",
         bar_start_right: "T",
-        bar_end_right: "—",
+        bar_end_right: "-",
         radio_active: ">",
         radio_inactive: " ",
-        checkbox_active: "[•]",
+        checkbox_active: "[*]",
         checkbox_selected: "[+]",
         checkbox_inactive: "[ ]",
-        password_mask: "•",
+        password_mask: "*",
         bar_h: "-",
         corner_top_right: "+",
         connect_left: "+",
         corner_bottom_right: "+",
         corner_bottom_left: "+",
         corner_top_left: "+",
-        info: "•",
+        info: "i",
         success: "*",
         warn: "!",
         error: "x",
     };
 
-    /// Returns [`Self::UNICODE`] or [`Self::ASCII`] according to `unicode`.
     pub const fn for_unicode(unicode: bool) -> Self {
         if unicode { Self::UNICODE } else { Self::ASCII }
     }
 
-    /// Detects the active glyph set for the current environment.
     pub fn detect() -> Self {
         Self::for_unicode(is_unicode_supported())
     }
 
-    /// Renders the styled step symbol for `state`.
     pub fn state_symbol(&self, state: State, color: bool) -> String {
         match state {
             State::Initial | State::Active => paint_one(Style::Cyan, self.step_active, color),
@@ -178,7 +131,6 @@ impl Symbols {
         }
     }
 
-    /// Renders the styled guide bar for `state`.
     pub fn state_bar(&self, state: State, color: bool) -> String {
         match state {
             State::Initial | State::Active => paint_one(Style::Cyan, self.bar, color),
@@ -190,19 +142,14 @@ impl Symbols {
     }
 }
 
-/// Returns the styled Clack step symbol for `state` using detected terminal capabilities.
 pub fn symbol(state: State) -> String {
     Symbols::detect().state_symbol(state, use_color())
 }
 
-/// Returns the styled Clack guide bar for `state` using detected terminal capabilities.
 pub fn symbol_bar(state: State) -> String {
     Symbols::detect().state_bar(state, use_color())
 }
 
-/// Formats keyboard instructions beneath interactive prompts.
-///
-/// Mirrors `formatInstructionFooter` in `@clack/prompts`.
 pub(crate) fn format_instruction_footer(
     instructions: &[String],
     has_guide: bool,
@@ -215,7 +162,7 @@ pub(crate) fn format_instruction_footer(
     } else {
         String::new()
     };
-    let joined = instructions.join(" • ");
+    let joined = instructions.join(" / ");
     let mut lines: Vec<String> =
         crate::ansi::wrap_text_with_prefix(columns, &joined, &guide_prefix, None, None, None)
             .split('\n')

@@ -1,15 +1,12 @@
-//! Grouped multi-choice checkbox prompt matching `groupMultiselect()` in `@clack/prompts`.
-
 use crate::ansi::{Style, display_width, paint, paint_one, wrap_text_with_prefix};
 use crate::error::{PromptError, PromptResult};
 use crate::limit::{LimitOptionsParams, limit_options};
-use crate::prompts::OptionItem;
 use crate::prompts::multiselect::{multiselect_instructions, required_error_message};
+use crate::prompts::{OptionItem, step_index};
 use crate::settings::{Action, is_action_key, settings};
 use crate::symbols::{State, Symbols, format_instruction_footer};
 use crate::term::{FrameRenderer, Key, LiveTerminal, TerminalIo};
 
-/// Builder for a grouped multi-select prompt (`groupMultiselect`).
 pub struct GroupMultiSelectPrompt<T> {
     message: String,
     groups: Vec<(String, Vec<OptionItem<T>>)>,
@@ -36,7 +33,6 @@ enum FlatEntry<T> {
 }
 
 impl<T: Clone + PartialEq> GroupMultiSelectPrompt<T> {
-    /// Creates a new [`GroupMultiSelectPrompt`] (`required = true`, `selectable_groups = true`).
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
@@ -52,7 +48,6 @@ impl<T: Clone + PartialEq> GroupMultiSelectPrompt<T> {
         }
     }
 
-    /// Adds a named group of options.
     pub fn group(
         mut self,
         name: impl Into<String>,
@@ -63,61 +58,51 @@ impl<T: Clone + PartialEq> GroupMultiSelectPrompt<T> {
         self
     }
 
-    /// Marks the given values as initially selected.
     pub fn initial_values(mut self, values: impl IntoIterator<Item = T>) -> Self {
         self.initial_values.extend(values);
         self
     }
 
-    /// Positions the initial cursor on the item matching `value`.
     pub fn cursor_at(mut self, value: T) -> Self {
         self.cursor_at = Some(value);
         self
     }
 
-    /// Requires at least one option to be selected before submitting (default: `true`).
     pub fn required(mut self, required: bool) -> Self {
         self.required = required;
         self
     }
 
-    /// Allows toggling entire groups at once when `true` (default: `true`).
     pub fn selectable_groups(mut self, selectable: bool) -> Self {
         self.selectable_groups = selectable;
         self
     }
 
-    /// Sets the number of blank lines rendered between groups (default: `0`).
     pub fn group_spacing(mut self, spacing: usize) -> Self {
         self.group_spacing = spacing;
         self
     }
 
-    /// Sets the maximum visible rows in the sliding window.
     pub fn max_items(mut self, max: usize) -> Self {
         self.max_items = Some(max);
         self
     }
 
-    /// Shows or hides keyboard instructions beneath the list (default: `true`).
     pub fn show_instructions(mut self, show: bool) -> Self {
         self.show_instructions = show;
         self
     }
 
-    /// Overrides whether the vertical guide rail is rendered.
     pub fn with_guide(mut self, enabled: bool) -> Self {
         self.with_guide = Some(enabled);
         self
     }
 
-    /// Runs the prompt against the live terminal.
     pub fn interact(self) -> PromptResult<Vec<T>> {
         let mut term = LiveTerminal::enter()?;
         self.interact_with(&mut term)
     }
 
-    /// Runs the prompt against a custom [`TerminalIo`].
     pub fn interact_with<IO: TerminalIo + ?Sized>(self, io: &mut IO) -> PromptResult<Vec<T>> {
         let mut entries: Vec<FlatEntry<T>> = Vec::new();
         for (group_index, (name, items)) in self.groups.iter().enumerate() {
@@ -498,24 +483,7 @@ fn step_flat_cursor<T, F>(entries: &[FlatEntry<T>], current: usize, forward: boo
 where
     F: Fn(&FlatEntry<T>) -> bool,
 {
-    if entries.is_empty() {
-        return 0;
-    }
-    let len = entries.len();
-    let mut idx = current;
-    for _ in 0..len {
-        idx = if forward {
-            (idx + 1) % len
-        } else if idx == 0 {
-            len - 1
-        } else {
-            idx - 1
-        };
-        if ok(&entries[idx]) {
-            return idx;
-        }
-    }
-    current
+    step_index(entries.len(), current, forward, |i| ok(&entries[i]))
 }
 
 #[derive(Clone, Copy)]
@@ -680,7 +648,6 @@ fn format_group_entry(
     }
 }
 
-/// Creates a [`GroupMultiSelectPrompt<T>`], mirroring `groupMultiselect()` in `@clack/prompts`.
 pub fn group_multiselect<T: Clone + PartialEq>(
     message: impl Into<String>,
 ) -> GroupMultiSelectPrompt<T> {

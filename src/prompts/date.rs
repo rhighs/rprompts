@@ -1,5 +1,3 @@
-//! Interactive date segment picker matching `date()` in `@clack/prompts`.
-
 use std::fmt;
 
 use crate::ansi::{Style, paint, paint_one};
@@ -10,19 +8,16 @@ use crate::term::{FrameRenderer, Key, LiveTerminal, TerminalIo};
 
 type Validator = Box<dyn Fn(Option<DateValue>) -> Result<(), String>>;
 
-/// Calendar date value (`year`, `month`, `day`) with zero external dependencies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DateValue {
-    /// Four-digit calendar year (e.g. `2026`).
     pub year: i32,
-    /// Calendar month in `1..=12`.
+
     pub month: u8,
-    /// Day of month in `1..=31` (validated against month/leap year).
+
     pub day: u8,
 }
 
 impl DateValue {
-    /// Constructs a validated [`DateValue`], returning `None` for out-of-range dates.
     pub fn new(year: i32, month: u8, day: u8) -> Option<Self> {
         if !(1..=9999).contains(&year) || !(1..=12).contains(&month) {
             return None;
@@ -34,12 +29,10 @@ impl DateValue {
         Some(Self { year, month, day })
     }
 
-    /// Formats the date as ISO-8601 (`YYYY-MM-DD`).
     pub fn iso_string(self) -> String {
         format!("{:04}-{:02}-{:02}", self.year, self.month, self.day)
     }
 
-    /// Formats the date according to `format`.
     pub fn format(self, format: DateFormat) -> String {
         let sep = format.separator();
         format
@@ -61,19 +54,17 @@ impl fmt::Display for DateValue {
     }
 }
 
-/// Segment ordering and separator used by [`DatePrompt`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DateFormat {
-    /// ISO order `YYYY-MM-DD` (default).
     #[default]
     Ymd,
-    /// US order `MM/DD/YYYY`.
+
     Mdy,
-    /// European slash order `DD/MM/YYYY`.
+
     Dmy,
-    /// Slash ISO order `YYYY/MM/DD`.
+
     YmdSlash,
-    /// European dot order `DD.MM.YYYY`.
+
     DmyDot,
 }
 
@@ -119,12 +110,10 @@ impl DateFormat {
     }
 }
 
-/// Returns `true` if `year` is a Gregorian leap year.
 pub const fn is_leap_year(year: i32) -> bool {
     (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
 }
 
-/// Returns the number of days in `month` (`1..=12`) for `year`.
 pub const fn days_in_month(year: i32, month: u8) -> u8 {
     match month {
         4 | 6 | 9 | 11 => 30,
@@ -345,7 +334,6 @@ impl DateState {
     }
 }
 
-/// Builder for an interactive date picker prompt (`date`).
 pub struct DatePrompt {
     message: String,
     format: DateFormat,
@@ -358,7 +346,6 @@ pub struct DatePrompt {
 }
 
 impl DatePrompt {
-    /// Creates a new [`DatePrompt`] (`DateFormat::Ymd` by default).
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
@@ -372,37 +359,31 @@ impl DatePrompt {
         }
     }
 
-    /// Selects the date segment ordering and separator.
     pub fn format(mut self, format: DateFormat) -> Self {
         self.format = format;
         self
     }
 
-    /// Pre-populates the editable date segments.
     pub fn initial_value(mut self, date: DateValue) -> Self {
         self.initial_value = Some(date);
         self
     }
 
-    /// Fallback date returned when submitting blank segments.
     pub fn default_value(mut self, date: DateValue) -> Self {
         self.default_value = Some(date);
         self
     }
 
-    /// Sets the inclusive minimum allowed date.
     pub fn min_date(mut self, min: DateValue) -> Self {
         self.min_date = Some(min);
         self
     }
 
-    /// Sets the inclusive maximum allowed date.
     pub fn max_date(mut self, max: DateValue) -> Self {
         self.max_date = Some(max);
         self
     }
 
-    /// Attaches a custom validation closure.
     pub fn validate(
         mut self,
         f: impl Fn(Option<DateValue>) -> Result<(), String> + 'static,
@@ -411,19 +392,16 @@ impl DatePrompt {
         self
     }
 
-    /// Overrides whether the vertical guide rail is rendered.
     pub fn with_guide(mut self, enabled: bool) -> Self {
         self.with_guide = Some(enabled);
         self
     }
 
-    /// Runs the prompt against the live terminal.
     pub fn interact(self) -> PromptResult<DateValue> {
         let mut term = LiveTerminal::enter()?;
         self.interact_with(&mut term)
     }
 
-    /// Runs the prompt against a custom [`TerminalIo`].
     pub fn interact_with<IO: TerminalIo + ?Sized>(self, io: &mut IO) -> PromptResult<DateValue> {
         let mut ds = DateState::from_initial(self.initial_value);
         let mut state = State::Initial;
@@ -644,7 +622,6 @@ impl DatePrompt {
     }
 }
 
-/// Creates a [`DatePrompt`], mirroring `date()` in `@clack/prompts`.
 pub fn date(message: impl Into<String>) -> DatePrompt {
     DatePrompt::new(message)
 }

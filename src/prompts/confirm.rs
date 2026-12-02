@@ -1,12 +1,9 @@
-//! Boolean confirmation prompt matching `confirm()` in `@clack/prompts`.
-
 use crate::ansi::{Style, paint, paint_one, wrap_text_with_prefix};
 use crate::error::{PromptError, PromptResult};
 use crate::settings::{Action, is_action_key, settings};
 use crate::symbols::State;
 use crate::term::{FrameRenderer, Key, LiveTerminal, TerminalIo};
 
-/// Builder for a Yes/No confirmation prompt.
 pub struct ConfirmPrompt {
     message: String,
     active: String,
@@ -17,7 +14,6 @@ pub struct ConfirmPrompt {
 }
 
 impl ConfirmPrompt {
-    /// Creates a new [`ConfirmPrompt`] (defaults: `active = "Yes"`, `inactive = "No"`, `initial_value = true`).
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
@@ -29,43 +25,36 @@ impl ConfirmPrompt {
         }
     }
 
-    /// Sets the label for the `true` choice (default: `"Yes"`).
     pub fn active(mut self, label: impl Into<String>) -> Self {
         self.active = label.into();
         self
     }
 
-    /// Sets the label for the `false` choice (default: `"No"`).
     pub fn inactive(mut self, label: impl Into<String>) -> Self {
         self.inactive = label.into();
         self
     }
 
-    /// Sets the initial selected boolean value (default: `true`).
     pub fn initial_value(mut self, value: bool) -> Self {
         self.initial_value = value;
         self
     }
 
-    /// Renders choices stacked vertically instead of inline (default: `false`).
     pub fn vertical(mut self, vertical: bool) -> Self {
         self.vertical = vertical;
         self
     }
 
-    /// Overrides whether the vertical guide rail is rendered.
     pub fn with_guide(mut self, enabled: bool) -> Self {
         self.with_guide = Some(enabled);
         self
     }
 
-    /// Runs the prompt against the live terminal.
     pub fn interact(self) -> PromptResult<bool> {
         let mut term = LiveTerminal::enter()?;
         self.interact_with(&mut term)
     }
 
-    /// Runs the prompt against a custom [`TerminalIo`].
     pub fn interact_with<IO: TerminalIo + ?Sized>(self, io: &mut IO) -> PromptResult<bool> {
         let mut value = self.initial_value;
         let mut state = State::Initial;
@@ -232,7 +221,6 @@ impl ConfirmPrompt {
     }
 }
 
-/// Creates a [`ConfirmPrompt`], mirroring `confirm()` in `@clack/prompts`.
 pub fn confirm(message: impl Into<String>) -> ConfirmPrompt {
     ConfirmPrompt::new(message)
 }

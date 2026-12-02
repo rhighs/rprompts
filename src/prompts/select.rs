@@ -1,14 +1,11 @@
-//! Single-choice radio selection prompt matching `select()` in `@clack/prompts`.
-
 use crate::ansi::{Style, display_width, paint, paint_one, wrap_text_with_prefix};
 use crate::error::{PromptError, PromptResult};
 use crate::limit::{LimitOptionsParams, limit_options};
-use crate::prompts::{OptionItem, format_multiline_label};
+use crate::prompts::{OptionItem, format_multiline_label, step_index};
 use crate::settings::{Action, is_action_key, settings};
 use crate::symbols::{State, Symbols, format_instruction_footer};
 use crate::term::{FrameRenderer, Key, LiveTerminal, TerminalIo};
 
-/// Builder for a single-choice interactive selection prompt.
 pub struct SelectPrompt<T> {
     message: String,
     options: Vec<OptionItem<T>>,
@@ -19,7 +16,6 @@ pub struct SelectPrompt<T> {
 }
 
 impl<T: Clone + PartialEq> SelectPrompt<T> {
-    /// Creates a new [`SelectPrompt`] with the given `message`.
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
@@ -31,49 +27,41 @@ impl<T: Clone + PartialEq> SelectPrompt<T> {
         }
     }
 
-    /// Replaces or appends options from an iterator of [`OptionItem<T>`].
     pub fn options(mut self, options: impl IntoIterator<Item = OptionItem<T>>) -> Self {
         self.options.extend(options);
         self
     }
 
-    /// Appends a single [`OptionItem<T>`].
     pub fn option(mut self, item: OptionItem<T>) -> Self {
         self.options.push(item);
         self
     }
 
-    /// Sets the initially focused option by value.
     pub fn initial_value(mut self, value: T) -> Self {
         self.initial_value = Some(value);
         self
     }
 
-    /// Sets the maximum visible items in the sliding window (clamped to `>= 5`).
     pub fn max_items(mut self, max: usize) -> Self {
         self.max_items = Some(max);
         self
     }
 
-    /// Shows or hides keyboard instructions beneath the option list (default: `true`).
     pub fn show_instructions(mut self, show: bool) -> Self {
         self.show_instructions = show;
         self
     }
 
-    /// Overrides whether the vertical Clack guide bar is rendered.
     pub fn with_guide(mut self, enabled: bool) -> Self {
         self.with_guide = Some(enabled);
         self
     }
 
-    /// Runs the prompt against the live interactive terminal.
     pub fn interact(self) -> PromptResult<T> {
         let mut term = LiveTerminal::enter()?;
         self.interact_with(&mut term)
     }
 
-    /// Runs the prompt against a custom [`TerminalIo`].
     pub fn interact_with<IO: TerminalIo + ?Sized>(self, io: &mut IO) -> PromptResult<T> {
         if self.options.is_empty() || self.options.iter().all(|o| o.disabled) {
             return Err(PromptError::Io(std::io::Error::new(
@@ -150,21 +138,9 @@ impl<T: Clone + PartialEq> SelectPrompt<T> {
     }
 
     fn step_cursor(&self, current: usize, forward: bool) -> usize {
-        let len = self.options.len();
-        let mut idx = current;
-        for _ in 0..len {
-            idx = if forward {
-                (idx + 1) % len
-            } else if idx == 0 {
-                len - 1
-            } else {
-                idx - 1
-            };
-            if !self.options[idx].disabled {
-                return idx;
-            }
-        }
-        current
+        step_index(self.options.len(), current, forward, |i| {
+            !self.options[i].disabled
+        })
     }
 
     fn render<IO: TerminalIo + ?Sized>(&self, io: &IO, state: State, cursor: usize) -> String {
@@ -232,8 +208,8 @@ impl<T: Clone + PartialEq> SelectPrompt<T> {
                 };
                 let title_lines = title.split('\n').count();
                 let instructions = vec![
-                    format!("{} to navigate", paint_one(Style::Dim, "↑/↓", color)),
-                    format!("{} confirm", paint_one(Style::Dim, "Enter:", color)),
+                    format!("{} navigate", paint_one(Style::Dim, "up/down:", color)),
+                    format!("{} confirm", paint_one(Style::Dim, "enter:", color)),
                 ];
                 let footer_lines = if self.show_instructions {
                     format_instruction_footer(&instructions, has_guide, cols, &syms, color)
@@ -326,7 +302,6 @@ fn format_option<T>(
     }
 }
 
-/// Creates a [`SelectPrompt<T>`], mirroring `select()` in `@clack/prompts`.
 pub fn select<T: Clone + PartialEq>(message: impl Into<String>) -> SelectPrompt<T> {
     SelectPrompt::new(message)
 }

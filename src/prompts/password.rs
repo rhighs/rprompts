@@ -1,15 +1,12 @@
-//! Masked password prompt matching `password()` in `@clack/prompts`.
-
 use crate::ansi::{Style, paint, paint_one};
 use crate::error::{PromptError, PromptResult};
-use crate::prompts::TextBuffer;
+use crate::prompts::{TextBuffer, guide_end, guide_prefix, prompt_header};
 use crate::settings::settings;
 use crate::symbols::State;
 use crate::term::{FrameRenderer, Key, LiveTerminal, TerminalIo};
 
 type Validator = Box<dyn Fn(&str) -> Result<(), String>>;
 
-/// Builder for a masked password prompt.
 pub struct PasswordPrompt {
     message: String,
     mask: Option<String>,
@@ -19,7 +16,6 @@ pub struct PasswordPrompt {
 }
 
 impl PasswordPrompt {
-    /// Creates a new [`PasswordPrompt`].
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
@@ -30,37 +26,31 @@ impl PasswordPrompt {
         }
     }
 
-    /// Sets a custom masking character or string (defaults to `▪` / `•`).
     pub fn mask(mut self, mask: impl Into<String>) -> Self {
         self.mask = Some(mask.into());
         self
     }
 
-    /// Clears the entered password whenever validation fails (default: `false`).
     pub fn clear_on_error(mut self, enabled: bool) -> Self {
         self.clear_on_error = enabled;
         self
     }
 
-    /// Attaches a validation closure.
     pub fn validate(mut self, f: impl Fn(&str) -> Result<(), String> + 'static) -> Self {
         self.validate = Some(Box::new(f));
         self
     }
 
-    /// Overrides whether the vertical guide rail is shown.
     pub fn with_guide(mut self, enabled: bool) -> Self {
         self.with_guide = Some(enabled);
         self
     }
 
-    /// Runs the prompt against the live terminal.
     pub fn interact(self) -> PromptResult<String> {
         let mut term = LiveTerminal::enter()?;
         self.interact_with(&mut term)
     }
 
-    /// Runs the prompt against a custom [`TerminalIo`].
     pub fn interact_with<IO: TerminalIo + ?Sized>(self, io: &mut IO) -> PromptResult<String> {
         let mut buf = TextBuffer::default();
         let mut state = State::Initial;
@@ -77,8 +67,7 @@ impl PasswordPrompt {
             let key = match io.read_key() {
                 Ok(k) => k,
                 Err(PromptError::Cancelled) => {
-                    let frame = self.render(io, State::Cancel, &buf, "");
-                    renderer.draw(io, &frame)?;
+                    renderer.draw(io, &self.render(io, State::Cancel, &buf, ""))?;
                     return Err(PromptError::Cancelled);
                 }
                 Err(err) => return Err(err),
@@ -86,29 +75,20 @@ impl PasswordPrompt {
 
             match key {
                 Key::CtrlC | Key::CtrlD | Key::Escape => {
-                    let frame = self.render(io, State::Cancel, &buf, "");
-                    renderer.draw(io, &frame)?;
+                    renderer.draw(io, &self.render(io, State::Cancel, &buf, ""))?;
                     return Err(PromptError::Cancelled);
                 }
                 Key::Enter => {
                     let value = buf.as_string();
-                    if let Some(validate) = &self.validate {
-                        match validate(&value) {
-                            Ok(()) => {
-                                let frame = self.render(io, State::Submit, &buf, "");
-                                renderer.draw(io, &frame)?;
-                                return Ok(value);
-                            }
-                            Err(err) => {
-                                state = State::Error;
-                                error_msg = err;
-                            }
-                        }
-                    } else {
-                        let frame = self.render(io, State::Submit, &buf, "");
-                        renderer.draw(io, &frame)?;
-                        return Ok(value);
+                    if let Some(validate) = &self.validate
+                        && let Err(err) = validate(&value)
+                    {
+                        state = State::Error;
+                        error_msg = err;
+                        continue;
                     }
+                    renderer.draw(io, &self.render(io, State::Submit, &buf, ""))?;
+                    return Ok(value);
                 }
                 Key::Backspace => {
                     buf.backspace();
@@ -168,56 +148,35 @@ impl PasswordPrompt {
         let color = io.color();
         let mask = self.mask.as_deref().unwrap_or(syms.password_mask);
         let gray_bar = paint_one(Style::Gray, syms.bar, color);
-        let title = format!(
-            "{}{}  {}\n",
-            if has_guide {
-                format!("{gray_bar}\n")
-            } else {
-                String::new()
-            },
-            syms.state_symbol(state, color),
-            self.message
-        );
+        let title = prompt_header(has_guide, state, &self.message, &syms, color);
         let masked = buf.masked(mask);
 
         match state {
             State::Error => {
-                let prefix = if has_guide {
-                    format!("{}  ", paint_one(Style::Yellow, syms.bar, color))
-                } else {
-                    String::new()
-                };
-                let end = if has_guide {
+                let p = guide_prefix(has_guide, Style::Yellow, &syms, color);
+                let e = if has_guide {
                     format!("{}  ", paint_one(Style::Yellow, syms.bar_end, color))
                 } else {
                     String::new()
                 };
                 format!(
-                    "{}\n{prefix}{masked}\n{end}{}\n",
+                    "{}\n{p}{masked}\n{e}{}\n",
                     title.trim_end(),
                     paint_one(Style::Yellow, error, color)
                 )
             }
             State::Submit => {
-                let prefix = if has_guide {
-                    format!("{gray_bar}  ")
-                } else {
-                    String::new()
-                };
-                let masked_text = if masked.is_empty() {
+                let p = guide_prefix(has_guide, Style::Gray, &syms, color);
+                let val = if masked.is_empty() {
                     String::new()
                 } else {
                     paint_one(Style::Dim, &masked, color)
                 };
-                format!("{title}{prefix}{masked_text}")
+                format!("{title}{p}{val}")
             }
             State::Cancel => {
-                let prefix = if has_guide {
-                    format!("{gray_bar}  ")
-                } else {
-                    String::new()
-                };
-                let masked_text = if masked.is_empty() {
+                let p = guide_prefix(has_guide, Style::Gray, &syms, color);
+                let val = if masked.is_empty() {
                     String::new()
                 } else {
                     paint(&[Style::Strikethrough, Style::Dim], &masked, color)
@@ -227,27 +186,18 @@ impl PasswordPrompt {
                 } else {
                     String::new()
                 };
-                format!("{title}{prefix}{masked_text}{tail}")
+                format!("{title}{p}{val}{tail}")
             }
             State::Initial | State::Active | State::Validating => {
-                let prefix = if has_guide {
-                    format!("{}  ", paint_one(Style::Cyan, syms.bar, color))
-                } else {
-                    String::new()
-                };
-                let end = if has_guide {
-                    paint_one(Style::Cyan, syms.bar_end, color)
-                } else {
-                    String::new()
-                };
-                let user_input = buf.render_masked_with_cursor(mask, color);
-                format!("{title}{prefix}{user_input}\n{end}\n")
+                let p = guide_prefix(has_guide, Style::Cyan, &syms, color);
+                let e = guide_end(has_guide, Style::Cyan, &syms, color);
+                let input = buf.render_masked_with_cursor(mask, color);
+                format!("{title}{p}{input}\n{e}\n")
             }
         }
     }
 }
 
-/// Creates a [`PasswordPrompt`], mirroring `password()` in `@clack/prompts`.
 pub fn password(message: impl Into<String>) -> PasswordPrompt {
     PasswordPrompt::new(message)
 }

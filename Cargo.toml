@@ -1,11 +1,11 @@
 [package]
 name = "rprompts"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.85"
-description = "Beautiful, zero-dependency CLI prompts for Rust — a 1:1 port of @clack/prompts."
+description = "Zero-dependency Rust port of @clack/prompts."
 license = "MIT"
-repository = "https://github.com/rhighs/prompts"
+repository = "https://github.com/rhighs/rprompts"
 documentation = "https://docs.rs/rprompts"
 readme = "README.md"
 keywords = ["cli", "prompts", "tui", "terminal", "clack"]
@@ -16,7 +16,6 @@ exclude = [".github/"]
 
 [lints.rust]
 unsafe_code = "forbid"
-missing_docs = "warn"
 
 [lints.clippy]
 all = { level = "deny", priority = -1 }

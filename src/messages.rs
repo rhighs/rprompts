@@ -1,5 +1,3 @@
-//! Top-level lifecycle messages: [`intro`], [`outro`], and [`cancel`].
-
 use std::io::{self, Write};
 
 use crate::ansi::{Style, paint_one, use_color};
@@ -7,20 +5,16 @@ use crate::settings::settings;
 use crate::symbols::Symbols;
 use crate::term::TerminalIo;
 
-/// Configuration options shared by [`intro_with`], [`outro_with`], and [`cancel_with`].
 #[derive(Clone, Copy, Debug, Default)]
 pub struct MessageOptions {
-    /// Override whether the Clack vertical guide bar is rendered.
     pub with_guide: Option<bool>,
 }
 
 impl MessageOptions {
-    /// Creates default [`MessageOptions`].
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Sets whether the vertical guide bar is shown.
     pub fn with_guide(mut self, enabled: bool) -> Self {
         self.with_guide = Some(enabled);
         self
@@ -74,18 +68,19 @@ fn write_stdout(s: &str) -> io::Result<()> {
     out.flush()
 }
 
-/// Prints the opening Clack banner (`┌  {title}`).
 pub fn intro(title: impl AsRef<str>) -> io::Result<()> {
     intro_with(title, MessageOptions::default())
 }
 
-/// Prints the opening Clack banner with custom [`MessageOptions`].
 pub fn intro_with(title: impl AsRef<str>, opts: MessageOptions) -> io::Result<()> {
-    let rendered = format_intro(title.as_ref(), opts, &Symbols::detect(), use_color());
-    write_stdout(&rendered)
+    write_stdout(&format_intro(
+        title.as_ref(),
+        opts,
+        &Symbols::detect(),
+        use_color(),
+    ))
 }
 
-/// Writes the opening Clack banner to a custom [`TerminalIo`].
 pub fn intro_to<IO: TerminalIo + ?Sized>(
     io: &mut IO,
     title: impl AsRef<str>,
@@ -96,18 +91,19 @@ pub fn intro_to<IO: TerminalIo + ?Sized>(
     io.flush()
 }
 
-/// Prints the closing Clack banner (`│\n└  {message}\n`).
 pub fn outro(message: impl AsRef<str>) -> io::Result<()> {
     outro_with(message, MessageOptions::default())
 }
 
-/// Prints the closing Clack banner with custom [`MessageOptions`].
 pub fn outro_with(message: impl AsRef<str>, opts: MessageOptions) -> io::Result<()> {
-    let rendered = format_outro(message.as_ref(), opts, &Symbols::detect(), use_color());
-    write_stdout(&rendered)
+    write_stdout(&format_outro(
+        message.as_ref(),
+        opts,
+        &Symbols::detect(),
+        use_color(),
+    ))
 }
 
-/// Writes the closing Clack banner to a custom [`TerminalIo`].
 pub fn outro_to<IO: TerminalIo + ?Sized>(
     io: &mut IO,
     message: impl AsRef<str>,
@@ -118,20 +114,19 @@ pub fn outro_to<IO: TerminalIo + ?Sized>(
     io.flush()
 }
 
-/// Prints a cancellation footer (`└  {message}` in red).
-///
-/// Pass an empty `Option` via [`cancel_with`] to fall back to `settings().messages.cancel`.
 pub fn cancel(message: impl AsRef<str>) -> io::Result<()> {
     cancel_with(Some(message.as_ref()), MessageOptions::default())
 }
 
-/// Prints a cancellation footer using custom message and [`MessageOptions`].
 pub fn cancel_with(message: Option<&str>, opts: MessageOptions) -> io::Result<()> {
-    let rendered = format_cancel(message, opts, &Symbols::detect(), use_color());
-    write_stdout(&rendered)
+    write_stdout(&format_cancel(
+        message,
+        opts,
+        &Symbols::detect(),
+        use_color(),
+    ))
 }
 
-/// Writes a cancellation footer to a custom [`TerminalIo`].
 pub fn cancel_to<IO: TerminalIo + ?Sized>(
     io: &mut IO,
     message: Option<&str>,

@@ -1,21 +1,15 @@
-//! Sequential spinner-backed task runner matching `tasks()` in `@clack/prompts`.
-
 use crate::spinner::spinner;
 
 type TaskCallback = Box<dyn FnOnce(&dyn Fn(&str)) -> Option<String>>;
 
-/// A single sequential task executed by [`tasks`].
 pub struct Task {
-    /// Initial title displayed while the task runs.
     pub title: String,
-    /// When `false`, the task is skipped.
+
     pub enabled: bool,
     run: TaskCallback,
 }
 
 impl Task {
-    /// Creates an enabled [`Task`] with a closure that receives a `message` updater callback
-    /// and returns an optional completion message (defaults to `title`).
     pub fn new<F, R>(title: impl Into<String>, run: F) -> Self
     where
         F: FnOnce(&dyn Fn(&str)) -> R + 'static,
@@ -28,28 +22,23 @@ impl Task {
         }
     }
 
-    /// Controls whether this task runs (`true`) or is skipped (`false`).
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
         self
     }
 }
 
-/// Configuration for [`tasks_with`].
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TasksOptions {
-    /// Override whether the vertical guide rail is shown.
     pub with_guide: Option<bool>,
-    /// Override accessible mode.
+
     pub accessible: Option<bool>,
 }
 
-/// Runs a sequence of [`Task`]s, displaying a Clack [`crate::Spinner`] for each enabled task.
 pub fn tasks(items: Vec<Task>) {
     tasks_with(items, TasksOptions::default());
 }
 
-/// Runs a sequence of [`Task`]s with custom [`TasksOptions`].
 pub fn tasks_with(items: Vec<Task>, opts: TasksOptions) {
     for task in items {
         if !task.enabled {

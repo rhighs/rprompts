@@ -1,5 +1,3 @@
-//! Streaming chunk logger matching `stream` in `@clack/prompts`.
-
 use std::io::{self, Write};
 
 use crate::ansi::{Style, display_width, paint_one, use_color};
@@ -30,7 +28,7 @@ where
     } else {
         String::new()
     };
-    let prefix_width = if has_guide { 3usize } else { 0usize };
+    let prefix_width = if has_guide { 3 } else { 0 };
 
     if has_guide {
         write_fn(&format!("{sec}\n{sym}  "))?;
@@ -59,7 +57,15 @@ where
     write_fn("\n")
 }
 
-fn stream_stdout<I, S>(chunks: I, opts: &LogOptions) -> io::Result<()>
+pub fn message<I, S>(chunks: I) -> io::Result<()>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    message_with(chunks, &LogOptions::default())
+}
+
+pub fn message_with<I, S>(chunks: I, opts: &LogOptions) -> io::Result<()>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
@@ -78,34 +84,13 @@ where
     )
 }
 
-/// Streams chunks onto the Clack guide rail, wrapping smoothly at terminal width.
-pub fn message<I, S>(chunks: I) -> io::Result<()>
-where
-    I: IntoIterator<Item = S>,
-    S: AsRef<str>,
-{
-    message_with(chunks, &LogOptions::default())
-}
-
-/// Streams chunks onto the Clack guide rail with custom [`LogOptions`].
-pub fn message_with<I, S>(chunks: I, opts: &LogOptions) -> io::Result<()>
-where
-    I: IntoIterator<Item = S>,
-    S: AsRef<str>,
-{
-    stream_stdout(chunks, opts)
-}
-
-/// Streams chunks into a custom [`TerminalIo`].
 pub fn message_to<IO, I, S>(io: &mut IO, chunks: I, opts: &LogOptions) -> io::Result<()>
 where
     IO: TerminalIo + ?Sized,
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
 {
-    let cols = io.columns();
-    let syms = io.symbols();
-    let color = io.color();
+    let (cols, syms, color) = (io.columns(), io.symbols(), io.color());
     stream_into(
         |s| {
             io.write_str(s)?;
@@ -119,75 +104,30 @@ where
     )
 }
 
-/// Streams chunks with a blue info icon.
-pub fn info<I, S>(chunks: I) -> io::Result<()>
-where
-    I: IntoIterator<Item = S>,
-    S: AsRef<str>,
-{
-    let opts =
-        LogOptions::new().symbol(paint_one(Style::Blue, Symbols::detect().info, use_color()));
-    message_with(chunks, &opts)
+macro_rules! styled_stream {
+    ($name:ident, $style:expr, $field:ident) => {
+        pub fn $name<I, S>(chunks: I) -> io::Result<()>
+        where
+            I: IntoIterator<Item = S>,
+            S: AsRef<str>,
+        {
+            let opts =
+                LogOptions::new().symbol(paint_one($style, Symbols::detect().$field, use_color()));
+            message_with(chunks, &opts)
+        }
+    };
 }
 
-/// Streams chunks with a green success icon.
-pub fn success<I, S>(chunks: I) -> io::Result<()>
-where
-    I: IntoIterator<Item = S>,
-    S: AsRef<str>,
-{
-    let opts = LogOptions::new().symbol(paint_one(
-        Style::Green,
-        Symbols::detect().success,
-        use_color(),
-    ));
-    message_with(chunks, &opts)
-}
+styled_stream!(info, Style::Blue, info);
+styled_stream!(success, Style::Green, success);
+styled_stream!(step, Style::Green, step_submit);
+styled_stream!(warn, Style::Yellow, warn);
+styled_stream!(error, Style::Red, error);
 
-/// Streams chunks with a green step icon.
-pub fn step<I, S>(chunks: I) -> io::Result<()>
-where
-    I: IntoIterator<Item = S>,
-    S: AsRef<str>,
-{
-    let opts = LogOptions::new().symbol(paint_one(
-        Style::Green,
-        Symbols::detect().step_submit,
-        use_color(),
-    ));
-    message_with(chunks, &opts)
-}
-
-/// Streams chunks with a yellow warning icon.
-pub fn warn<I, S>(chunks: I) -> io::Result<()>
-where
-    I: IntoIterator<Item = S>,
-    S: AsRef<str>,
-{
-    let opts = LogOptions::new().symbol(paint_one(
-        Style::Yellow,
-        Symbols::detect().warn,
-        use_color(),
-    ));
-    message_with(chunks, &opts)
-}
-
-/// Alias for [`warn`].
 pub fn warning<I, S>(chunks: I) -> io::Result<()>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
 {
     warn(chunks)
-}
-
-/// Streams chunks with a red error icon.
-pub fn error<I, S>(chunks: I) -> io::Result<()>
-where
-    I: IntoIterator<Item = S>,
-    S: AsRef<str>,
-{
-    let opts =
-        LogOptions::new().symbol(paint_one(Style::Red, Symbols::detect().error, use_color()));
-    message_with(chunks, &opts)
 }

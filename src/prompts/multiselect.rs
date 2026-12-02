@@ -1,14 +1,11 @@
-//! Multi-choice checkbox prompt matching `multiselect()` in `@clack/prompts`.
-
 use crate::ansi::{Style, display_width, paint, paint_one, wrap_text_with_prefix};
 use crate::error::{PromptError, PromptResult};
 use crate::limit::{LimitOptionsParams, limit_options};
-use crate::prompts::{OptionItem, format_multiline_label};
+use crate::prompts::{OptionItem, format_multiline_label, step_index};
 use crate::settings::{Action, is_action_key, settings};
 use crate::symbols::{State, Symbols, format_instruction_footer};
 use crate::term::{FrameRenderer, Key, LiveTerminal, TerminalIo};
 
-/// Builder for a multi-choice checkbox prompt.
 pub struct MultiSelectPrompt<T> {
     message: String,
     options: Vec<OptionItem<T>>,
@@ -21,7 +18,6 @@ pub struct MultiSelectPrompt<T> {
 }
 
 impl<T: Clone + PartialEq> MultiSelectPrompt<T> {
-    /// Creates a new [`MultiSelectPrompt`] (`required = true` by default, matching `@clack/prompts`).
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
@@ -35,61 +31,51 @@ impl<T: Clone + PartialEq> MultiSelectPrompt<T> {
         }
     }
 
-    /// Appends options from an iterator of [`OptionItem<T>`].
     pub fn options(mut self, options: impl IntoIterator<Item = OptionItem<T>>) -> Self {
         self.options.extend(options);
         self
     }
 
-    /// Appends a single [`OptionItem<T>`].
     pub fn option(mut self, item: OptionItem<T>) -> Self {
         self.options.push(item);
         self
     }
 
-    /// Marks the given values as initially selected.
     pub fn initial_values(mut self, values: impl IntoIterator<Item = T>) -> Self {
         self.initial_values.extend(values);
         self
     }
 
-    /// Positions the initial cursor on the option matching `value`.
     pub fn cursor_at(mut self, value: T) -> Self {
         self.cursor_at = Some(value);
         self
     }
 
-    /// Requires at least one option to be selected before submitting (default: `true`).
     pub fn required(mut self, required: bool) -> Self {
         self.required = required;
         self
     }
 
-    /// Sets the maximum visible items in the sliding window.
     pub fn max_items(mut self, max: usize) -> Self {
         self.max_items = Some(max);
         self
     }
 
-    /// Shows or hides keyboard instructions beneath the option list (default: `true`).
     pub fn show_instructions(mut self, show: bool) -> Self {
         self.show_instructions = show;
         self
     }
 
-    /// Overrides whether the vertical guide rail is rendered.
     pub fn with_guide(mut self, enabled: bool) -> Self {
         self.with_guide = Some(enabled);
         self
     }
 
-    /// Runs the prompt against the live terminal.
     pub fn interact(self) -> PromptResult<Vec<T>> {
         let mut term = LiveTerminal::enter()?;
         self.interact_with(&mut term)
     }
 
-    /// Runs the prompt against a custom [`TerminalIo`].
     pub fn interact_with<IO: TerminalIo + ?Sized>(self, io: &mut IO) -> PromptResult<Vec<T>> {
         let mut selected: Vec<bool> = self
             .options
@@ -189,24 +175,9 @@ impl<T: Clone + PartialEq> MultiSelectPrompt<T> {
     }
 
     fn step_cursor(&self, current: usize, forward: bool) -> usize {
-        if self.options.is_empty() || self.options.iter().all(|o| o.disabled) {
-            return current;
-        }
-        let len = self.options.len();
-        let mut idx = current;
-        for _ in 0..len {
-            idx = if forward {
-                (idx + 1) % len
-            } else if idx == 0 {
-                len - 1
-            } else {
-                idx - 1
-            };
-            if !self.options[idx].disabled {
-                return idx;
-            }
-        }
-        current
+        step_index(self.options.len(), current, forward, |i| {
+            !self.options[i].disabled
+        })
     }
 
     fn render<IO: TerminalIo + ?Sized>(
@@ -398,9 +369,9 @@ impl<T: Clone + PartialEq> MultiSelectPrompt<T> {
 
 pub(crate) fn multiselect_instructions(color: bool) -> Vec<String> {
     vec![
-        format!("{} to navigate", paint_one(Style::Dim, "↑/↓", color)),
-        format!("{} select", paint_one(Style::Dim, "Space:", color)),
-        format!("{} confirm", paint_one(Style::Dim, "Enter:", color)),
+        format!("{} navigate", paint_one(Style::Dim, "up/down:", color)),
+        format!("{} select", paint_one(Style::Dim, "space:", color)),
+        format!("{} confirm", paint_one(Style::Dim, "enter:", color)),
     ]
 }
 
@@ -491,7 +462,6 @@ fn format_multi_option<T>(
     }
 }
 
-/// Creates a [`MultiSelectPrompt<T>`], mirroring `multiselect()` in `@clack/prompts`.
 pub fn multiselect<T: Clone + PartialEq>(message: impl Into<String>) -> MultiSelectPrompt<T> {
     MultiSelectPrompt::new(message)
 }

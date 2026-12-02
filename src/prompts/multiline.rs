@@ -1,5 +1,3 @@
-//! Multi-line text prompt matching `multiline()` in `@clack/prompts`.
-
 use crate::ansi::{Style, paint, paint_one, wrap_text_with_prefix};
 use crate::error::{PromptError, PromptResult};
 use crate::prompts::render_placeholder;
@@ -143,10 +141,6 @@ impl MultiLineBuffer {
     }
 }
 
-/// Builder for a multi-line interactive text prompt.
-///
-/// By default (`show_submit = false`), pressing `Enter` twice submits the input.
-/// When `show_submit = true`, pressing `Tab` focuses `[ submit ]` and `Enter` submits.
 pub struct MultiLinePrompt {
     message: String,
     placeholder: Option<String>,
@@ -158,7 +152,6 @@ pub struct MultiLinePrompt {
 }
 
 impl MultiLinePrompt {
-    /// Creates a new [`MultiLinePrompt`].
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
@@ -171,49 +164,41 @@ impl MultiLinePrompt {
         }
     }
 
-    /// Sets a visual hint shown while the field is empty.
     pub fn placeholder(mut self, placeholder: impl Into<String>) -> Self {
         self.placeholder = Some(placeholder.into());
         self
     }
 
-    /// Sets the fallback value returned when submitting empty input.
     pub fn default_value(mut self, value: impl Into<String>) -> Self {
         self.default_value = Some(value.into());
         self
     }
 
-    /// Pre-populates the multi-line editor with `value`.
     pub fn initial_value(mut self, value: impl Into<String>) -> Self {
         self.initial_value = Some(value.into());
         self
     }
 
-    /// Shows a `[ submit ]` button focusable with `Tab` instead of double-Enter submission.
     pub fn show_submit(mut self, enabled: bool) -> Self {
         self.show_submit = enabled;
         self
     }
 
-    /// Attaches a validation closure.
     pub fn validate(mut self, f: impl Fn(&str) -> Result<(), String> + 'static) -> Self {
         self.validate = Some(Box::new(f));
         self
     }
 
-    /// Overrides whether the vertical guide rail is rendered.
     pub fn with_guide(mut self, enabled: bool) -> Self {
         self.with_guide = Some(enabled);
         self
     }
 
-    /// Runs the prompt against the live terminal.
     pub fn interact(self) -> PromptResult<String> {
         let mut term = LiveTerminal::enter()?;
         self.interact_with(&mut term)
     }
 
-    /// Runs the prompt against a custom [`TerminalIo`].
     pub fn interact_with<IO: TerminalIo + ?Sized>(self, io: &mut IO) -> PromptResult<String> {
         let mut buf = MultiLineBuffer::new(self.initial_value.as_deref().unwrap_or(""));
         let mut state = State::Initial;
@@ -274,7 +259,6 @@ impl MultiLinePrompt {
                             error_msg.clear();
                         }
                     } else if last_was_enter || buf.is_empty() {
-                        // Trim the extra trailing blank line created by the first Enter in a double-Enter.
                         if last_was_enter && buf.lines.len() > 1 && buf.lines[buf.row].is_empty() {
                             buf.backspace();
                         }
@@ -507,7 +491,6 @@ impl MultiLinePrompt {
     }
 }
 
-/// Creates a [`MultiLinePrompt`], mirroring `multiline()` in `@clack/prompts`.
 pub fn multiline(message: impl Into<String>) -> MultiLinePrompt {
     MultiLinePrompt::new(message)
 }

@@ -1,6 +1,3 @@
-//! Live-updating task log that clears on success and remains visible on error,
-//! matching `taskLog()` in `@clack/prompts`.
-
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
 
@@ -276,13 +273,11 @@ impl TaskLogInner {
     }
 }
 
-/// Live-updating task log with optional line limit, log retention, and named sub-groups.
 #[derive(Clone)]
 pub struct TaskLog {
     inner: Arc<Mutex<TaskLogInner>>,
 }
 
-/// Handle to a named sub-group inside a [`TaskLog`].
 #[derive(Clone)]
 pub struct TaskLogGroup {
     inner: Arc<Mutex<TaskLogInner>>,
@@ -290,7 +285,6 @@ pub struct TaskLogGroup {
 }
 
 impl TaskLog {
-    /// Creates a new [`TaskLog`] with the given `title`.
     pub fn new(title: impl Into<String>) -> Self {
         let unicode = is_unicode_supported();
         Self {
@@ -316,7 +310,6 @@ impl TaskLog {
         }
     }
 
-    /// Creates a [`TaskLog`] writing to a custom `Write + Send` sink (useful for tests).
     pub fn with_output<W: Write + Send + 'static>(
         title: impl Into<String>,
         writer: W,
@@ -348,7 +341,6 @@ impl TaskLog {
         }
     }
 
-    /// Caps the number of live lines displayed per buffer.
     pub fn limit(self, limit: usize) -> Self {
         if let Ok(mut guard) = self.inner.lock() {
             guard.limit = Some(limit);
@@ -356,7 +348,6 @@ impl TaskLog {
         self
     }
 
-    /// Sets the number of blank guide lines below the title (default: `1`).
     pub fn spacing(self, spacing: usize) -> Self {
         if let Ok(mut guard) = self.inner.lock() {
             guard.spacing = spacing;
@@ -364,7 +355,6 @@ impl TaskLog {
         self
     }
 
-    /// When `true`, lines trimmed by `limit` are preserved and printed if the log is shown at completion.
     pub fn retain_log(self, retain: bool) -> Self {
         if let Ok(mut guard) = self.inner.lock() {
             guard.retain_log = retain;
@@ -372,28 +362,24 @@ impl TaskLog {
         self
     }
 
-    /// Explicitly prints the task log header (also triggered automatically on first message).
     pub fn start(&self) {
         if let Ok(mut guard) = self.inner.lock() {
             guard.ensure_started();
         }
     }
 
-    /// Appends a line (or multi-line string) to the root log buffer.
     pub fn message(&self, msg: impl AsRef<str>) {
         if let Ok(mut guard) = self.inner.lock() {
             guard.append_message(0, msg.as_ref(), false);
         }
     }
 
-    /// Appends raw text without inserting a newline before it when the previous call was also raw.
     pub fn message_raw(&self, msg: impl AsRef<str>) {
         if let Ok(mut guard) = self.inner.lock() {
             guard.append_message(0, msg.as_ref(), true);
         }
     }
 
-    /// Creates a named sub-group within this task log.
     pub fn group(&self, name: impl Into<String>) -> TaskLogGroup {
         let index = if let Ok(mut guard) = self.inner.lock() {
             guard.ensure_started();
@@ -413,24 +399,20 @@ impl TaskLog {
         }
     }
 
-    /// Completes the task log as successful, clearing buffered output by default.
     pub fn success(&self, message: impl AsRef<str>) {
         self.success_with(message, false);
     }
 
-    /// Completes the task log as successful, optionally keeping buffered output visible.
     pub fn success_with(&self, message: impl AsRef<str>, show_log: bool) {
         if let Ok(mut guard) = self.inner.lock() {
             guard.finish(BufferStatus::Success, message.as_ref(), show_log);
         }
     }
 
-    /// Completes the task log as failed, retaining buffered output by default.
     pub fn error(&self, message: impl AsRef<str>) {
         self.error_with(message, true);
     }
 
-    /// Completes the task log as failed, controlling whether buffered output is printed.
     pub fn error_with(&self, message: impl AsRef<str>, show_log: bool) {
         if let Ok(mut guard) = self.inner.lock() {
             guard.finish(BufferStatus::Error, message.as_ref(), show_log);
@@ -439,21 +421,18 @@ impl TaskLog {
 }
 
 impl TaskLogGroup {
-    /// Appends a message to this sub-group.
     pub fn message(&self, msg: impl AsRef<str>) {
         if let Ok(mut guard) = self.inner.lock() {
             guard.append_message(self.index, msg.as_ref(), false);
         }
     }
 
-    /// Appends raw text to this sub-group.
     pub fn message_raw(&self, msg: impl AsRef<str>) {
         if let Ok(mut guard) = self.inner.lock() {
             guard.append_message(self.index, msg.as_ref(), true);
         }
     }
 
-    /// Marks this sub-group as succeeded.
     pub fn success(&self, message: impl AsRef<str>) {
         if let Ok(mut guard) = self.inner.lock() {
             guard.complete_group(
@@ -464,7 +443,6 @@ impl TaskLogGroup {
         }
     }
 
-    /// Marks this sub-group as failed.
     pub fn error(&self, message: impl AsRef<str>) {
         if let Ok(mut guard) = self.inner.lock() {
             guard.complete_group(self.index, BufferStatus::Error, message.as_ref().to_owned());
@@ -472,7 +450,6 @@ impl TaskLogGroup {
     }
 }
 
-/// Creates a new [`TaskLog`], mirroring `taskLog()` in `@clack/prompts`.
 pub fn task_log(title: impl Into<String>) -> TaskLog {
     TaskLog::new(title)
 }

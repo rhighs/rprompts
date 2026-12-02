@@ -1,28 +1,24 @@
-//! Single-key shortcut selection prompt matching `selectKey()` in `@clack/prompts`.
-
 use crate::ansi::{Style, paint, paint_one, wrap_text_with_prefix};
 use crate::error::{PromptError, PromptResult};
+use crate::prompts::step_index;
 use crate::settings::{Action, is_action_key, settings};
 use crate::symbols::State;
 use crate::term::{FrameRenderer, Key, LiveTerminal, TerminalIo};
 
-/// Option item for [`SelectKeyPrompt`], pairing a shortcut key badge with a value and label.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SelectKeyOption<T> {
-    /// Keyboard shortcut displayed in the badge (typically a single character like `"a"` or `"1"`).
     pub key: String,
-    /// Returned value when chosen.
+
     pub value: T,
-    /// User-facing label next to the key badge.
+
     pub label: String,
-    /// Optional dim hint.
+
     pub hint: Option<String>,
-    /// When `true`, the option cannot be selected.
+
     pub disabled: bool,
 }
 
 impl<T> SelectKeyOption<T> {
-    /// Creates an enabled [`SelectKeyOption`] with a shortcut `key`, `value`, and `label`.
     pub fn new(key: impl Into<String>, value: T, label: impl Into<String>) -> Self {
         Self {
             key: key.into(),
@@ -33,20 +29,17 @@ impl<T> SelectKeyOption<T> {
         }
     }
 
-    /// Attaches a dim hint.
     pub fn hint(mut self, hint: impl Into<String>) -> Self {
         self.hint = Some(hint.into());
         self
     }
 
-    /// Marks the option as disabled.
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
     }
 }
 
-/// Builder for a shortcut-key selection prompt (`selectKey`).
 pub struct SelectKeyPrompt<T> {
     message: String,
     options: Vec<SelectKeyOption<T>>,
@@ -56,7 +49,6 @@ pub struct SelectKeyPrompt<T> {
 }
 
 impl<T: Clone + PartialEq> SelectKeyPrompt<T> {
-    /// Creates a new [`SelectKeyPrompt`].
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
@@ -67,43 +59,36 @@ impl<T: Clone + PartialEq> SelectKeyPrompt<T> {
         }
     }
 
-    /// Appends options from an iterator.
     pub fn options(mut self, options: impl IntoIterator<Item = SelectKeyOption<T>>) -> Self {
         self.options.extend(options);
         self
     }
 
-    /// Appends a single [`SelectKeyOption<T>`].
     pub fn option(mut self, opt: SelectKeyOption<T>) -> Self {
         self.options.push(opt);
         self
     }
 
-    /// Sets the initially highlighted option by value.
     pub fn initial_value(mut self, value: T) -> Self {
         self.initial_value = Some(value);
         self
     }
 
-    /// Requires exact case matching for shortcut keys when `true` (default: `false`).
     pub fn case_sensitive(mut self, case_sensitive: bool) -> Self {
         self.case_sensitive = case_sensitive;
         self
     }
 
-    /// Overrides whether the vertical guide rail is rendered.
     pub fn with_guide(mut self, enabled: bool) -> Self {
         self.with_guide = Some(enabled);
         self
     }
 
-    /// Runs the prompt against the live terminal.
     pub fn interact(self) -> PromptResult<T> {
         let mut term = LiveTerminal::enter()?;
         self.interact_with(&mut term)
     }
 
-    /// Runs the prompt against a custom [`TerminalIo`].
     pub fn interact_with<IO: TerminalIo + ?Sized>(self, io: &mut IO) -> PromptResult<T> {
         if self.options.is_empty() || self.options.iter().all(|o| o.disabled) {
             return Err(PromptError::Io(std::io::Error::new(
@@ -136,7 +121,6 @@ impl<T: Clone + PartialEq> SelectKeyPrompt<T> {
                 return Err(PromptError::Cancelled);
             }
 
-            // Direct key shortcut match takes priority over vim aliases when pressing a char!
             if let Key::Char(ch) = key {
                 let pressed = ch.to_string();
                 let found = self.options.iter().position(|opt| {
@@ -186,21 +170,9 @@ impl<T: Clone + PartialEq> SelectKeyPrompt<T> {
     }
 
     fn step_cursor(&self, current: usize, forward: bool) -> usize {
-        let len = self.options.len();
-        let mut idx = current;
-        for _ in 0..len {
-            idx = if forward {
-                (idx + 1) % len
-            } else if idx == 0 {
-                len - 1
-            } else {
-                idx - 1
-            };
-            if !self.options[idx].disabled {
-                return idx;
-            }
-        }
-        current
+        step_index(self.options.len(), current, forward, |i| {
+            !self.options[i].disabled
+        })
     }
 
     fn render<IO: TerminalIo + ?Sized>(&self, io: &IO, state: State, cursor: usize) -> String {
@@ -322,7 +294,6 @@ fn format_key_option<T>(option: &SelectKeyOption<T>, state: KeyOptState, color: 
     }
 }
 
-/// Creates a [`SelectKeyPrompt<T>`], mirroring `selectKey()` in `@clack/prompts`.
 pub fn select_key<T: Clone + PartialEq>(message: impl Into<String>) -> SelectKeyPrompt<T> {
     SelectKeyPrompt::new(message)
 }

@@ -1,5 +1,3 @@
-//! Zero-dependency, zero-`unsafe` terminal I/O, key decoding, raw mode, and test harness.
-
 use std::io::{self, Cursor, IsTerminal, Read, Write};
 
 use crate::ansi::{use_color, visual_line_count};
@@ -9,91 +7,78 @@ use crate::symbols::{Symbols, is_unicode_supported};
 const HIDE_CURSOR: &str = "\x1b[?25l";
 const SHOW_CURSOR: &str = "\x1b[?25h";
 
-/// Decoded terminal keyboard event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Key {
-    /// Up arrow.
     Up,
-    /// Down arrow.
+
     Down,
-    /// Left arrow.
+
     Left,
-    /// Right arrow.
+
     Right,
-    /// Home key.
+
     Home,
-    /// End key.
+
     End,
-    /// Page Up key.
+
     PageUp,
-    /// Page Down key.
+
     PageDown,
-    /// Enter / Return key (`\r` or `\n`).
+
     Enter,
-    /// Explicit newline chord (`Shift+Enter` or `Alt+Enter`).
+
     Newline,
-    /// Tab key (`\t`).
+
     Tab,
-    /// Shift+Tab (`\x1b[Z`).
+
     BackTab,
-    /// Space bar (`' '`).
+
     Space,
-    /// Backspace (`0x7f` or `0x08`).
+
     Backspace,
-    /// Forward delete (`\x1b[3~`).
+
     Delete,
-    /// Escape key.
+
     Escape,
-    /// `Ctrl+C` (`0x03`).
+
     CtrlC,
-    /// `Ctrl+D` (`0x04`).
+
     CtrlD,
-    /// `Ctrl+A` (`0x01`).
+
     CtrlA,
-    /// `Ctrl+E` (`0x05`).
+
     CtrlE,
-    /// `Ctrl+U` (`0x15`).
+
     CtrlU,
-    /// `Ctrl+K` (`0x0b`).
+
     CtrlK,
-    /// `Ctrl+W` (`0x17`).
+
     CtrlW,
-    /// Printable Unicode character.
+
     Char(char),
 }
 
-/// Abstraction over live terminal I/O and deterministic in-memory test I/O.
 pub trait TerminalIo {
-    /// Reads the next decoded keyboard event.
     fn read_key(&mut self) -> PromptResult<Key>;
 
-    /// Writes text to the output stream.
     fn write_str(&mut self, s: &str) -> io::Result<()>;
 
-    /// Flushes the output stream.
     fn flush(&mut self) -> io::Result<()>;
 
-    /// Terminal width in columns.
     fn columns(&self) -> usize;
 
-    /// Terminal height in rows.
     fn rows(&self) -> usize;
 
-    /// Returns `true` if the output is an interactive TTY.
     fn is_tty(&self) -> bool;
 
-    /// Returns `true` if ANSI color sequences should be emitted.
     fn color(&self) -> bool;
 
-    /// Returns `true` if Unicode glyphs should be used instead of ASCII fallbacks.
     fn unicode(&self) -> bool;
 
-    /// Returns the active [`Symbols`] table for this terminal.
     fn symbols(&self) -> Symbols {
         Symbols::for_unicode(self.unicode())
     }
 
-    /// Hides the terminal cursor if supported.
     fn hide_cursor(&mut self) -> io::Result<()> {
         if self.is_tty() {
             self.write_str(HIDE_CURSOR)?;
@@ -102,7 +87,6 @@ pub trait TerminalIo {
         Ok(())
     }
 
-    /// Shows the terminal cursor if supported.
     fn show_cursor(&mut self) -> io::Result<()> {
         if self.is_tty() {
             self.write_str(SHOW_CURSOR)?;
@@ -111,7 +95,6 @@ pub trait TerminalIo {
         Ok(())
     }
 
-    /// Moves cursor up `lines` rows, returns to column 0, and erases to end of screen.
     fn clear_lines(&mut self, lines: usize) -> io::Result<()> {
         if lines > 0 {
             self.write_str(&format!("\x1b[{lines}A\r\x1b[J"))?;
@@ -120,7 +103,6 @@ pub trait TerminalIo {
     }
 }
 
-/// Queries the current terminal dimensions `(columns, rows)` without `unsafe` or external crates.
 pub fn terminal_size() -> (usize, usize) {
     #[cfg(unix)]
     {
@@ -155,17 +137,14 @@ pub fn terminal_size() -> (usize, usize) {
     (cols, rows)
 }
 
-/// Returns the current terminal width in columns.
 pub fn get_columns() -> usize {
     terminal_size().0
 }
 
-/// Returns the current terminal height in rows.
 pub fn get_rows() -> usize {
     terminal_size().1
 }
 
-/// Returns `true` if stdout is attached to a TTY.
 pub fn is_tty() -> bool {
     io::stdout().is_terminal()
 }
@@ -188,7 +167,6 @@ fn open_tty_out() -> io::Result<std::fs::File> {
     }
 }
 
-/// Live interactive terminal session with RAII raw-mode and cursor restoration.
 pub struct LiveTerminal {
     #[cfg(unix)]
     tty: Option<std::fs::File>,
@@ -204,7 +182,6 @@ pub struct LiveTerminal {
 }
 
 impl LiveTerminal {
-    /// Opens an interactive terminal session, entering raw mode on Unix TTYs.
     pub fn enter() -> PromptResult<Self> {
         let color = use_color();
         let unicode = is_unicode_supported();
@@ -339,7 +316,6 @@ impl TerminalIo for LiveTerminal {
     }
 }
 
-/// Deterministic in-memory terminal for unit tests and custom I/O integration.
 #[derive(Clone, Debug)]
 pub struct TestIo {
     input: Cursor<Vec<u8>>,
@@ -352,7 +328,6 @@ pub struct TestIo {
 }
 
 impl TestIo {
-    /// Creates a new [`TestIo`] fed by raw keystroke `bytes`.
     pub fn new(bytes: impl Into<Vec<u8>>) -> Self {
         Self {
             input: Cursor::new(bytes.into()),
@@ -365,42 +340,35 @@ impl TestIo {
         }
     }
 
-    /// Sets the virtual terminal dimensions.
     pub fn with_size(mut self, columns: usize, rows: usize) -> Self {
         self.columns = columns.max(1);
         self.rows = rows.max(1);
         self
     }
 
-    /// Enables or disables ANSI color output.
     pub fn with_color(mut self, enabled: bool) -> Self {
         self.color = enabled;
         self
     }
 
-    /// Enables or disables Unicode glyphs (false forces ASCII fallback).
     pub fn with_unicode(mut self, enabled: bool) -> Self {
         self.unicode = enabled;
         self
     }
 
-    /// Sets whether this terminal reports itself as a TTY.
     pub fn with_tty(mut self, tty: bool) -> Self {
         self.tty = tty;
         self
     }
 
-    /// Returns the captured output decoded as UTF-8.
     pub fn output(&self) -> String {
         String::from_utf8_lossy(&self.output).into_owned()
     }
 
-    /// Returns the captured output with all ANSI escape sequences stripped.
     pub fn plain_output(&self) -> String {
         crate::ansi::strip_ansi(&self.output())
     }
 
-    /// Clears the captured output buffer.
     pub fn clear_output(&mut self) {
         self.output.clear();
     }
@@ -441,7 +409,6 @@ impl TerminalIo for TestIo {
     }
 }
 
-/// Helper that tracks previous prompt frame height and redraws cleanly in place.
 #[derive(Debug, Default)]
 pub(crate) struct FrameRenderer {
     prev_rows: usize,
@@ -452,10 +419,6 @@ impl FrameRenderer {
         Self { prev_rows: 0 }
     }
 
-    /// Redraws `frame` in place, clearing the previously rendered lines first.
-    ///
-    /// Expects `frame` WITHOUT a trailing newline unless intended as a blank line;
-    /// writes a single trailing newline after `frame`.
     pub(crate) fn draw<IO: TerminalIo + ?Sized>(
         &mut self,
         io: &mut IO,
@@ -472,8 +435,6 @@ impl FrameRenderer {
     }
 }
 
-/// Decodes a single key event (including ANSI CSI/SS3 escape sequences and multi-byte UTF-8)
-/// from `reader`.
 pub fn read_key_from_reader<R: Read>(reader: &mut R, retry_zero: bool) -> PromptResult<Key> {
     let mut b = [0u8; 1];
     loop {
@@ -555,20 +516,17 @@ fn read_csi<R: Read>(reader: &mut R) -> Key {
         b"5~" => Key::PageUp,
         b"6~" => Key::PageDown,
         b"Z" => Key::BackTab,
-        // Kitty/CSI-u Shift+Enter or Alt+Enter
+
         b"13;2u" | b"13;3u" | b"27;2;13~" => Key::Newline,
-        _ => {
-            // Handle modified arrows like \x1b[1;2A etc.
-            match seq.last().copied() {
-                Some(b'A') => Key::Up,
-                Some(b'B') => Key::Down,
-                Some(b'C') => Key::Right,
-                Some(b'D') => Key::Left,
-                Some(b'H') => Key::Home,
-                Some(b'F') => Key::End,
-                _ => Key::Escape,
-            }
-        }
+        _ => match seq.last().copied() {
+            Some(b'A') => Key::Up,
+            Some(b'B') => Key::Down,
+            Some(b'C') => Key::Right,
+            Some(b'D') => Key::Left,
+            Some(b'H') => Key::Home,
+            Some(b'F') => Key::End,
+            _ => Key::Escape,
+        },
     }
 }
 

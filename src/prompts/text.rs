@@ -1,15 +1,12 @@
-//! Single-line text prompt matching `text()` in `@clack/prompts`.
-
 use crate::ansi::{Style, paint, paint_one};
 use crate::error::{PromptError, PromptResult};
-use crate::prompts::{TextBuffer, render_placeholder};
+use crate::prompts::{TextBuffer, guide_end, guide_prefix, prompt_header, render_placeholder};
 use crate::settings::settings;
 use crate::symbols::State;
 use crate::term::{FrameRenderer, Key, LiveTerminal, TerminalIo};
 
 type Validator = Box<dyn Fn(&str) -> Result<(), String>>;
 
-/// Builder for a single-line interactive text prompt.
 pub struct TextPrompt {
     message: String,
     placeholder: Option<String>,
@@ -20,7 +17,6 @@ pub struct TextPrompt {
 }
 
 impl TextPrompt {
-    /// Creates a new [`TextPrompt`] with the given prompt `message`.
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
@@ -32,43 +28,36 @@ impl TextPrompt {
         }
     }
 
-    /// Sets a visual hint displayed while the input is empty.
     pub fn placeholder(mut self, placeholder: impl Into<String>) -> Self {
         self.placeholder = Some(placeholder.into());
         self
     }
 
-    /// Sets the fallback value returned when the user submits empty input.
     pub fn default_value(mut self, value: impl Into<String>) -> Self {
         self.default_value = Some(value.into());
         self
     }
 
-    /// Pre-populates the editable text input with `value`.
     pub fn initial_value(mut self, value: impl Into<String>) -> Self {
         self.initial_value = Some(value.into());
         self
     }
 
-    /// Attaches a validation closure; returning `Err(msg)` displays `msg` and keeps the prompt open.
     pub fn validate(mut self, f: impl Fn(&str) -> Result<(), String> + 'static) -> Self {
         self.validate = Some(Box::new(f));
         self
     }
 
-    /// Overrides whether the vertical Clack guide bar is rendered.
     pub fn with_guide(mut self, enabled: bool) -> Self {
         self.with_guide = Some(enabled);
         self
     }
 
-    /// Runs the prompt against the live interactive terminal.
     pub fn interact(self) -> PromptResult<String> {
         let mut term = LiveTerminal::enter()?;
         self.interact_with(&mut term)
     }
 
-    /// Runs the prompt against a custom [`TerminalIo`] (e.g., [`crate::TestIo`]).
     pub fn interact_with<IO: TerminalIo + ?Sized>(self, io: &mut IO) -> PromptResult<String> {
         let mut buf = TextBuffer::new(self.initial_value.as_deref().unwrap_or(""));
         let mut state = State::Initial;
@@ -81,14 +70,12 @@ impl TextPrompt {
             } else {
                 buf.as_string()
             };
-            let frame = self.render(io, state, &buf, &value, &error_msg);
-            renderer.draw(io, &frame)?;
+            renderer.draw(io, &self.render(io, state, &buf, &value, &error_msg))?;
 
             let key = match io.read_key() {
                 Ok(k) => k,
                 Err(PromptError::Cancelled) => {
-                    let frame = self.render(io, State::Cancel, &buf, &value, "");
-                    renderer.draw(io, &frame)?;
+                    renderer.draw(io, &self.render(io, State::Cancel, &buf, &value, ""))?;
                     return Err(PromptError::Cancelled);
                 }
                 Err(err) => return Err(err),
@@ -96,33 +83,19 @@ impl TextPrompt {
 
             match key {
                 Key::CtrlC | Key::CtrlD | Key::Escape => {
-                    let frame = self.render(io, State::Cancel, &buf, &value, "");
-                    renderer.draw(io, &frame)?;
+                    renderer.draw(io, &self.render(io, State::Cancel, &buf, &value, ""))?;
                     return Err(PromptError::Cancelled);
                 }
                 Key::Enter => {
-                    let candidate = if buf.is_empty() {
-                        self.default_value.clone().unwrap_or_default()
-                    } else {
-                        buf.as_string()
-                    };
-                    if let Some(validate) = &self.validate {
-                        match validate(&candidate) {
-                            Ok(()) => {
-                                let frame = self.render(io, State::Submit, &buf, &candidate, "");
-                                renderer.draw(io, &frame)?;
-                                return Ok(candidate);
-                            }
-                            Err(err) => {
-                                state = State::Error;
-                                error_msg = err;
-                            }
-                        }
-                    } else {
-                        let frame = self.render(io, State::Submit, &buf, &candidate, "");
-                        renderer.draw(io, &frame)?;
-                        return Ok(candidate);
+                    if let Some(validate) = &self.validate
+                        && let Err(err) = validate(&value)
+                    {
+                        state = State::Error;
+                        error_msg = err;
+                        continue;
                     }
+                    renderer.draw(io, &self.render(io, State::Submit, &buf, &value, ""))?;
+                    return Ok(value);
                 }
                 Key::Backspace => {
                     buf.backspace();
@@ -192,17 +165,7 @@ impl TextPrompt {
         let syms = io.symbols();
         let color = io.color();
         let gray_bar = paint_one(Style::Gray, syms.bar, color);
-        let title_prefix = format!(
-            "{}{}  ",
-            if has_guide {
-                format!("{gray_bar}\n")
-            } else {
-                String::new()
-            },
-            syms.state_symbol(state, color)
-        );
-        let title = format!("{title_prefix}{}\n", self.message);
-
+        let title = prompt_header(has_guide, state, &self.message, &syms, color);
         let user_input = if buf.is_empty() {
             render_placeholder(self.placeholder.as_deref(), color)
         } else {
@@ -211,45 +174,26 @@ impl TextPrompt {
 
         match state {
             State::Validating => {
-                let prefix = if has_guide {
-                    format!("{}  ", paint_one(Style::Cyan, syms.bar, color))
-                } else {
-                    String::new()
-                };
-                let end = if has_guide {
-                    paint_one(Style::Cyan, syms.bar_end, color)
-                } else {
-                    String::new()
-                };
+                let p = guide_prefix(has_guide, Style::Cyan, &syms, color);
+                let e = guide_end(has_guide, Style::Cyan, &syms, color);
                 format!(
-                    "{title}{prefix}{}\n{end}  {}\n",
+                    "{title}{p}{}\n{e}  {}\n",
                     paint_one(Style::Dim, &user_input, color),
                     paint_one(Style::Dim, "Validating...", color)
                 )
             }
             State::Error => {
-                let err_text = if error.is_empty() {
+                let p = guide_prefix(has_guide, Style::Yellow, &syms, color);
+                let e = guide_end(has_guide, Style::Yellow, &syms, color);
+                let err = if error.is_empty() {
                     String::new()
                 } else {
                     format!("  {}", paint_one(Style::Yellow, error, color))
                 };
-                let prefix = if has_guide {
-                    format!("{}  ", paint_one(Style::Yellow, syms.bar, color))
-                } else {
-                    String::new()
-                };
-                let end = if has_guide {
-                    paint_one(Style::Yellow, syms.bar_end, color)
-                } else {
-                    String::new()
-                };
-                format!(
-                    "{}\n{prefix}{user_input}\n{end}{err_text}\n",
-                    title.trim_end()
-                )
+                format!("{}\n{p}{user_input}\n{e}{err}\n", title.trim_end())
             }
             State::Submit => {
-                let value_text = if value.is_empty() {
+                let val = if value.is_empty() {
                     String::new()
                 } else {
                     format!(
@@ -258,11 +202,11 @@ impl TextPrompt {
                         paint_one(Style::Dim, value, color)
                     )
                 };
-                let prefix = if has_guide { gray_bar } else { String::new() };
-                format!("{title}{prefix}{value_text}")
+                let bar = if has_guide { gray_bar } else { String::new() };
+                format!("{title}{bar}{val}")
             }
             State::Cancel => {
-                let value_text = if value.is_empty() {
+                let val = if value.is_empty() {
                     String::new()
                 } else {
                     format!(
@@ -270,7 +214,7 @@ impl TextPrompt {
                         paint(&[Style::Strikethrough, Style::Dim], value, color)
                     )
                 };
-                let prefix = if has_guide {
+                let bar = if has_guide {
                     gray_bar.clone()
                 } else {
                     String::new()
@@ -280,26 +224,17 @@ impl TextPrompt {
                 } else {
                     String::new()
                 };
-                format!("{title}{prefix}{value_text}{tail}")
+                format!("{title}{bar}{val}{tail}")
             }
             State::Initial | State::Active => {
-                let prefix = if has_guide {
-                    format!("{}  ", paint_one(Style::Cyan, syms.bar, color))
-                } else {
-                    String::new()
-                };
-                let end = if has_guide {
-                    paint_one(Style::Cyan, syms.bar_end, color)
-                } else {
-                    String::new()
-                };
-                format!("{title}{prefix}{user_input}\n{end}\n")
+                let p = guide_prefix(has_guide, Style::Cyan, &syms, color);
+                let e = guide_end(has_guide, Style::Cyan, &syms, color);
+                format!("{title}{p}{user_input}\n{e}\n")
             }
         }
     }
 }
 
-/// Creates a single-line [`TextPrompt`], mirroring `text()` in `@clack/prompts`.
 pub fn text(message: impl Into<String>) -> TextPrompt {
     TextPrompt::new(message)
 }

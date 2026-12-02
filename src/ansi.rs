@@ -1,41 +1,37 @@
-//! Zero-dependency ANSI SGR styling, escape stripping, display width, and ANSI-aware wrapping.
-
 use std::io::{self, IsTerminal};
 
-/// ANSI SGR styling attributes matching Node's `util.styleText` palette used by `@clack/prompts`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Style {
-    /// Reset all attributes (`\x1b[0m`).
     Reset,
-    /// Bold (`\x1b[1m`).
+
     Bold,
-    /// Dim / faint (`\x1b[2m`).
+
     Dim,
-    /// Inverse video (`\x1b[7m`).
+
     Inverse,
-    /// Hidden / invisible (`\x1b[8m`).
+
     Hidden,
-    /// Strikethrough (`\x1b[9m`).
+
     Strikethrough,
-    /// Red foreground (`\x1b[31m`).
+
     Red,
-    /// Green foreground (`\x1b[32m`).
+
     Green,
-    /// Yellow foreground (`\x1b[33m`).
+
     Yellow,
-    /// Blue foreground (`\x1b[34m`).
+
     Blue,
-    /// Magenta foreground (`\x1b[35m`).
+
     Magenta,
-    /// Cyan foreground (`\x1b[36m`).
+
     Cyan,
-    /// Gray / bright black foreground (`\x1b[90m`).
+
     Gray,
-    /// Black foreground (`\x1b[30m`).
+
     Black,
-    /// Cyan background (`\x1b[46m`).
+
     BgCyan,
-    /// White background (`\x1b[47m`).
+
     BgWhite,
 }
 
@@ -62,9 +58,6 @@ impl Style {
     }
 }
 
-/// Detects whether ANSI colors should be emitted on stdout.
-///
-/// Honors `NO_COLOR`, `FORCE_COLOR`, `TERM=dumb`, and whether stdout is a TTY.
 pub fn use_color() -> bool {
     if std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty()) {
         return false;
@@ -84,7 +77,6 @@ pub fn use_color() -> bool {
     io::stdout().is_terminal()
 }
 
-/// Applies one or more [`Style`] attributes to `text` when `enabled` is `true`.
 pub fn paint(styles: &[Style], text: &str, enabled: bool) -> String {
     if !enabled || styles.is_empty() {
         return text.to_owned();
@@ -103,17 +95,14 @@ pub fn paint(styles: &[Style], text: &str, enabled: bool) -> String {
     out
 }
 
-/// Convenience helper for applying a single [`Style`] when `enabled` is `true`.
 pub fn paint_one(style: Style, text: &str, enabled: bool) -> String {
     paint(&[style], text, enabled)
 }
 
-/// Styles `text` using the detected terminal color support.
 pub fn style_text(styles: &[Style], text: &str) -> String {
     paint(styles, text, use_color())
 }
 
-/// Removes ANSI CSI and OSC escape sequences from `input`.
 pub fn strip_ansi(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut chars = input.chars().peekable();
@@ -122,7 +111,7 @@ pub fn strip_ansi(input: &str) -> String {
             match chars.peek().copied() {
                 Some('[') => {
                     let _ = chars.next();
-                    // CSI: parameter bytes 0x30..=0x3F, intermediate 0x20..=0x2F, final 0x40..=0x7E.
+
                     for next in chars.by_ref() {
                         if ('@'..='~').contains(&next) {
                             break;
@@ -131,7 +120,7 @@ pub fn strip_ansi(input: &str) -> String {
                 }
                 Some(']') => {
                     let _ = chars.next();
-                    // OSC terminated by BEL (\x07) or ST (\x1b\\).
+
                     while let Some(next) = chars.next() {
                         if next == '\x07' {
                             break;
@@ -154,9 +143,6 @@ pub fn strip_ansi(input: &str) -> String {
     out
 }
 
-/// Strips cursor-movement and screen-erasure ANSI sequences while keeping SGR colors intact.
-///
-/// Mirrors `stripDestructiveANSI` in `@clack/prompts`'s `task-log.ts`.
 pub fn strip_destructive_ansi(input: &str) -> String {
     let bytes = input.as_bytes();
     let mut out = String::with_capacity(input.len());
@@ -200,13 +186,12 @@ pub fn strip_destructive_ansi(input: &str) -> String {
     out
 }
 
-/// Approximate terminal column width of a single Unicode scalar value.
 pub fn char_width(ch: char) -> usize {
     let cp = ch as u32;
     if cp == 0 || cp < 0x20 || (0x7f..0xa0).contains(&cp) {
         return 0;
     }
-    // Zero-width combining marks, format chars, variation selectors, joiners.
+
     if matches!(
         cp,
         0x0300..=0x036F
@@ -222,7 +207,7 @@ pub fn char_width(ch: char) -> usize {
     ) {
         return 0;
     }
-    // Wide East Asian & Emoji blocks.
+
     if matches!(
         cp,
         0x1100..=0x115F
@@ -243,12 +228,10 @@ pub fn char_width(ch: char) -> usize {
     1
 }
 
-/// Returns the visible column width of `text`, ignoring ANSI escape sequences.
 pub fn display_width(text: &str) -> usize {
     strip_ansi(text).chars().map(char_width).sum()
 }
 
-/// Truncates `text` to at most `max_width` visible columns, preserving ANSI sequences.
 pub fn truncate_visible(text: &str, max_width: usize) -> String {
     let mut out = String::new();
     let mut width = 0usize;
@@ -349,9 +332,6 @@ fn update_active_sgr(active: &mut Vec<String>, seq: &str) {
     }
 }
 
-/// Wraps `text` to `max_width` columns with hard wrapping while preserving ANSI styling.
-///
-/// Mirrors `wrapAnsi(text, maxWidth, { hard: true, trim: false })` used throughout `@clack/prompts`.
 pub fn wrap_ansi(text: &str, max_width: usize) -> String {
     if max_width == 0 {
         return text.to_owned();
@@ -367,11 +347,8 @@ pub fn wrap_ansi(text: &str, max_width: usize) -> String {
         let mut current = String::new();
         let mut current_width = 0usize;
 
-        // Group tokens into word-like segments (whitespace vs non-whitespace) so we prefer
-        // breaking on spaces when a word fits on the next line, and hard-break otherwise.
         let mut idx = 0usize;
         while idx < tokens.len() {
-            // Consume ANSI tokens immediately into the current line.
             if let Token::Ansi(seq) = tokens[idx] {
                 current.push_str(seq);
                 update_active_sgr(&mut active_sgr, seq);
@@ -379,7 +356,6 @@ pub fn wrap_ansi(text: &str, max_width: usize) -> String {
                 continue;
             }
 
-            // Collect a run of either spaces or non-space characters (plus embedded ANSI codes).
             let is_space = matches!(tokens[idx], Token::Char(' ', _));
             let seg_start = idx;
             let mut seg_width = 0usize;
@@ -407,7 +383,6 @@ pub fn wrap_ansi(text: &str, max_width: usize) -> String {
                 && current_width + seg_width > max_width
                 && seg_width <= max_width
             {
-                // Move whole word onto the next line.
                 if !active_sgr.is_empty() {
                     current.push_str("\x1b[0m");
                 }
@@ -445,9 +420,6 @@ pub fn wrap_ansi(text: &str, max_width: usize) -> String {
     result_lines.join("\n")
 }
 
-/// Wraps `text` to fit within `columns` and prepends line prefixes to each wrapped line.
-///
-/// Mirrors `@clack/core`'s `wrapTextWithPrefix`.
 pub fn wrap_text_with_prefix(
     columns: usize,
     text: &str,
@@ -483,7 +455,6 @@ pub fn wrap_text_with_prefix(
     out.join("\n")
 }
 
-/// Counts how many visual terminal rows `frame` occupies at `columns` width.
 pub fn visual_line_count(frame: &str, columns: usize) -> usize {
     let cols = columns.max(1);
     frame

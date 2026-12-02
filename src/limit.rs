@@ -1,29 +1,25 @@
-//! Clack sliding-window option limiter matching `limitOptions` in `@clack/prompts`.
-
 use crate::ansi::{Style, paint_one, wrap_ansi};
 
-/// Parameters for [`limit_options`].
 pub struct LimitOptionsParams<'a, T, F>
 where
     F: FnMut(&T, bool) -> String,
 {
-    /// The list of options to display.
     pub options: &'a [T],
-    /// Index of the currently focused option.
+
     pub cursor: usize,
-    /// Formats a single option given `(option, is_active)`.
+
     pub style: F,
-    /// Optional maximum number of items to display at once (clamped to >= 5).
+
     pub max_items: Option<usize>,
-    /// Number of columns reserved for left/right padding.
+
     pub column_padding: usize,
-    /// Number of terminal rows reserved for prompt headers and footers.
+
     pub row_padding: usize,
-    /// Terminal width in columns.
+
     pub columns: usize,
-    /// Terminal height in rows.
+
     pub rows: usize,
-    /// Whether ANSI colors are enabled.
+
     pub color: bool,
 }
 
@@ -63,8 +59,6 @@ fn trim_lines(
     (line_count, removals)
 }
 
-/// Trims an option list to fit the terminal while keeping `cursor` visible
-/// using Clack's sliding window and dim `...` overflow indicators.
 pub fn limit_options<T, F>(mut params: LimitOptionsParams<'_, T, F>) -> Vec<String>
 where
     F: FnMut(&T, bool) -> String,
@@ -78,7 +72,7 @@ where
 
     let output_max_items = params.rows.saturating_sub(params.row_padding);
     let max_items = params.max_items.unwrap_or(usize::MAX);
-    // Clamped to minimum 5 matching @clack/prompts UX rule.
+
     let computed_max_items = max_items.min(output_max_items).max(5);
 
     let mut sliding_window_location = 0usize;

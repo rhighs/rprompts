@@ -1,8 +1,3 @@
-//! Animated terminal spinner matching `spinner()` in `@clack/prompts`.
-//!
-//! Runs on a lightweight `std::thread`, so it works in both synchronous and async Rust
-//! applications with zero external dependencies.
-
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -18,13 +13,11 @@ const ACCESSIBLE_HEARTBEAT: Duration = Duration::from_secs(30);
 const HIDE_CURSOR: &str = "\x1b[?25l";
 const SHOW_CURSOR: &str = "\x1b[?25h";
 
-/// Progress indicator displayed alongside a [`Spinner`]'s message.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SpinnerIndicator {
-    /// Animated trailing dots (`.`, `..`, `...`).
     #[default]
     Dots,
-    /// Elapsed elapsed-time badge (`[5s]`, `[1m 12s]`).
+
     Timer,
 }
 
@@ -41,14 +34,12 @@ struct SpinnerShared {
     writer: Box<dyn Write + Send>,
 }
 
-/// Thread-safe handle for updating a running [`Spinner`]'s message from any thread.
 #[derive(Clone)]
 pub struct SpinnerMessageHandle {
     shared: Arc<Mutex<SpinnerShared>>,
 }
 
 impl SpinnerMessageHandle {
-    /// Updates the spinner's live status message.
     pub fn set(&self, msg: impl AsRef<str>) {
         if let Ok(mut guard) = self.shared.lock() {
             guard.message = remove_trailing_dots(msg.as_ref());
@@ -56,7 +47,6 @@ impl SpinnerMessageHandle {
     }
 }
 
-/// Animated Clack spinner with dots or timer indicator, CI fallback, and accessible mode.
 pub struct Spinner {
     indicator: SpinnerIndicator,
     frames: Vec<String>,
@@ -84,7 +74,6 @@ impl Default for Spinner {
 }
 
 impl Spinner {
-    /// Creates a new [`Spinner`] configured for the current terminal.
     pub fn new() -> Self {
         let unicode = is_unicode_supported();
         let frames = default_frames(unicode);
@@ -119,7 +108,6 @@ impl Spinner {
         }
     }
 
-    /// Creates a [`Spinner`] writing into a custom `Write + Send` sink (useful for tests).
     pub fn with_output<W: Write + Send + 'static>(
         writer: W,
         columns: usize,
@@ -141,13 +129,11 @@ impl Spinner {
         s
     }
 
-    /// Selects the indicator style (`Dots` or `Timer`).
     pub fn indicator(mut self, indicator: SpinnerIndicator) -> Self {
         self.indicator = indicator;
         self
     }
 
-    /// Overrides the animation frames.
     pub fn frames<I, S>(mut self, frames: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -160,58 +146,48 @@ impl Spinner {
         self
     }
 
-    /// Overrides the frame interval delay.
     pub fn delay(mut self, delay: Duration) -> Self {
         self.delay = delay;
         self
     }
 
-    /// Sets a custom styling function applied to each spinner frame.
     pub fn style_frame(mut self, f: impl Fn(&str) -> String + Send + Sync + 'static) -> Self {
         self.style_frame = Arc::new(move |frame, _| f(frame));
         self
     }
 
-    /// Sets the fallback cancellation message.
     pub fn cancel_message(mut self, msg: impl Into<String>) -> Self {
         self.cancel_message = Some(msg.into());
         self
     }
 
-    /// Sets the fallback error message.
     pub fn error_message(mut self, msg: impl Into<String>) -> Self {
         self.error_message = Some(msg.into());
         self
     }
 
-    /// Overrides whether the leading vertical guide bar is printed.
     pub fn with_guide(mut self, enabled: bool) -> Self {
         self.with_guide = Some(enabled);
         self
     }
 
-    /// Overrides accessible (static, screen-reader friendly) mode.
     pub fn accessible(mut self, enabled: bool) -> Self {
         self.accessible = Some(enabled);
         self
     }
 
-    /// Forces CI mode on or off (primarily for testing).
     pub fn ci(mut self, enabled: bool) -> Self {
         self.ci = enabled;
         self
     }
 
-    /// Returns a cloneable thread-safe handle to update the spinner message.
     pub fn message_handle(&self) -> SpinnerMessageHandle {
         SpinnerMessageHandle {
             shared: Arc::clone(&self.shared),
         }
     }
 
-    /// Starts the spinner animation with an initial `msg`.
     pub fn start(&mut self, msg: impl AsRef<str>) {
-        // Stop any previous run first.
         if self.handle.is_some() {
             self.clear();
         }
@@ -342,34 +318,28 @@ impl Spinner {
         self.handle = Some(handle);
     }
 
-    /// Updates the message displayed by the running spinner.
     pub fn message(&self, msg: impl AsRef<str>) {
         if let Ok(mut guard) = self.shared.lock() {
             guard.message = remove_trailing_dots(msg.as_ref());
         }
     }
 
-    /// Stops the spinner in a successful state (`◇` in green).
     pub fn stop(&mut self, msg: impl AsRef<str>) {
         self.finish(msg.as_ref(), 0, false);
     }
 
-    /// Stops the spinner in a canceled state (`■` in red).
     pub fn cancel(&mut self, msg: impl AsRef<str>) {
         self.finish(msg.as_ref(), 1, false);
     }
 
-    /// Stops the spinner in an error state (`▲` in red).
     pub fn error(&mut self, msg: impl AsRef<str>) {
         self.finish(msg.as_ref(), 2, false);
     }
 
-    /// Clears the spinner output silently without printing a final status line.
     pub fn clear(&mut self) {
         self.finish("", 0, true);
     }
 
-    /// Returns `true` if the spinner was stopped via [`Self::cancel`].
     pub fn is_cancelled(&self) -> bool {
         self.shared.lock().is_ok_and(|g| g.cancelled)
     }
@@ -466,7 +436,6 @@ impl Drop for Spinner {
     }
 }
 
-/// Creates a new [`Spinner`], mirroring `spinner()` in `@clack/prompts`.
 pub fn spinner() -> Spinner {
     Spinner::new()
 }

@@ -1,5 +1,3 @@
-//! All interactive prompts matching `@clack/prompts` 1:1.
-
 pub mod autocomplete;
 pub mod confirm;
 pub mod date;
@@ -15,23 +13,17 @@ pub mod text;
 use std::fmt;
 
 use crate::ansi::{Style, paint, paint_one};
+use crate::symbols::{State, Symbols};
 
-/// An option item shared by [`crate::select`], [`crate::multiselect`],
-/// [`crate::group_multiselect`], [`crate::autocomplete`], and [`crate::autocomplete_multiselect`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OptionItem<T> {
-    /// Underlying value returned when this option is chosen.
     pub value: T,
-    /// User-facing label rendered in the list.
     pub label: String,
-    /// Optional dim hint rendered next to the active/selected option.
     pub hint: Option<String>,
-    /// When `true`, the option is shown grayed out and cannot be chosen.
     pub disabled: bool,
 }
 
 impl<T> OptionItem<T> {
-    /// Creates a new enabled [`OptionItem`] with an explicit `label`.
     pub fn new(value: T, label: impl Into<String>) -> Self {
         Self {
             value,
@@ -41,7 +33,6 @@ impl<T> OptionItem<T> {
         }
     }
 
-    /// Creates a new enabled [`OptionItem`] using `value`'s [`fmt::Display`] as its label.
     pub fn from_value(value: T) -> Self
     where
         T: fmt::Display,
@@ -55,20 +46,17 @@ impl<T> OptionItem<T> {
         }
     }
 
-    /// Attaches a dim hint shown when the option is focused.
     pub fn hint(mut self, hint: impl Into<String>) -> Self {
         self.hint = Some(hint.into());
         self
     }
 
-    /// Marks the option as disabled (visible, non-selectable).
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
     }
 }
 
-/// Shared single-line UTF-8 cursor-editing buffer used by text, password, and autocomplete prompts.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TextBuffer {
     chars: Vec<char>,
@@ -156,7 +144,6 @@ impl TextBuffer {
         }
     }
 
-    /// Renders the buffer with Clack's inverse cursor block at the current position.
     pub(crate) fn render_with_cursor(&self, color: bool) -> String {
         let before: String = self.chars[..self.cursor].iter().collect();
         if self.cursor >= self.chars.len() {
@@ -169,7 +156,6 @@ impl TextBuffer {
         }
     }
 
-    /// Renders a masked copy of the buffer with an inverse cursor block.
     pub(crate) fn render_masked_with_cursor(&self, mask: &str, color: bool) -> String {
         let before = mask.repeat(self.cursor);
         if self.cursor >= self.chars.len() {
@@ -186,7 +172,6 @@ impl TextBuffer {
     }
 }
 
-/// Formats an empty placeholder the way `@clack/prompts` does: first character inverted, rest dim.
 pub(crate) fn render_placeholder(placeholder: Option<&str>, color: bool) -> String {
     match placeholder {
         Some(p) if !p.is_empty() => {
@@ -203,10 +188,65 @@ pub(crate) fn render_placeholder(placeholder: Option<&str>, color: bool) -> Stri
     }
 }
 
-/// Formats each line of a potentially multi-line label individually.
 pub(crate) fn format_multiline_label(label: &str, f: impl Fn(&str) -> String) -> String {
     if !label.contains('\n') {
         return f(label);
     }
     label.split('\n').map(f).collect::<Vec<_>>().join("\n")
+}
+
+pub(crate) fn guide_prefix(has_guide: bool, style: Style, syms: &Symbols, color: bool) -> String {
+    if has_guide {
+        format!("{}  ", paint_one(style, syms.bar, color))
+    } else {
+        String::new()
+    }
+}
+
+pub(crate) fn guide_end(has_guide: bool, style: Style, syms: &Symbols, color: bool) -> String {
+    if has_guide {
+        paint_one(style, syms.bar_end, color)
+    } else {
+        String::new()
+    }
+}
+
+pub(crate) fn prompt_header(
+    has_guide: bool,
+    state: State,
+    message: &str,
+    syms: &Symbols,
+    color: bool,
+) -> String {
+    let lead = if has_guide {
+        format!("{}\n", paint_one(Style::Gray, syms.bar, color))
+    } else {
+        String::new()
+    };
+    format!("{lead}{}  {message}\n", syms.state_symbol(state, color))
+}
+
+pub(crate) fn step_index(
+    len: usize,
+    current: usize,
+    forward: bool,
+    ok: impl Fn(usize) -> bool,
+) -> usize {
+    if len == 0 {
+        return 0;
+    }
+    let mut idx = current.min(len - 1);
+    for _ in 0..len {
+        idx = if forward {
+            (idx + 1) % len
+        } else if idx == 0 {
+            len - 1
+        } else {
+            idx - 1
+        };
+        if ok(idx) {
+            return idx;
+        }
+    }
+    current.min(len - 1)
 }

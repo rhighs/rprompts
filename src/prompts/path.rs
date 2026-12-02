@@ -1,5 +1,3 @@
-//! Filesystem path autocomplete prompt matching `path()` in `@clack/prompts`.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -10,7 +8,6 @@ use crate::term::{LiveTerminal, TerminalIo};
 
 type Validator = Box<dyn Fn(&str) -> Result<(), String>>;
 
-/// Builder for a filesystem path autocomplete prompt.
 pub struct PathPrompt {
     message: String,
     root: Option<PathBuf>,
@@ -22,7 +19,6 @@ pub struct PathPrompt {
 }
 
 impl PathPrompt {
-    /// Creates a new [`PathPrompt`] (`directory = false`, `max_items = 5`).
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
@@ -35,49 +31,41 @@ impl PathPrompt {
         }
     }
 
-    /// Sets the starting directory for path suggestions (defaults to current working directory).
     pub fn root(mut self, root: impl Into<PathBuf>) -> Self {
         self.root = Some(root.into());
         self
     }
 
-    /// When `true`, only directories appear in path suggestions (default: `false`).
     pub fn directory(mut self, directory_only: bool) -> Self {
         self.directory = directory_only;
         self
     }
 
-    /// Sets the initial editable path string (defaults to `root` or current directory).
     pub fn initial_value(mut self, value: impl Into<String>) -> Self {
         self.initial_value = Some(value.into());
         self
     }
 
-    /// Sets the maximum visible path suggestions (default: `5`).
     pub fn max_items(mut self, max: usize) -> Self {
         self.max_items = max;
         self
     }
 
-    /// Attaches a validation closure.
     pub fn validate(mut self, f: impl Fn(&str) -> Result<(), String> + 'static) -> Self {
         self.validate = Some(Box::new(f));
         self
     }
 
-    /// Overrides whether the vertical guide rail is rendered.
     pub fn with_guide(mut self, enabled: bool) -> Self {
         self.with_guide = Some(enabled);
         self
     }
 
-    /// Runs the prompt against the live terminal.
     pub fn interact(self) -> PromptResult<String> {
         let mut term = LiveTerminal::enter()?;
         self.interact_with(&mut term)
     }
 
-    /// Runs the prompt against a custom [`TerminalIo`].
     pub fn interact_with<IO: TerminalIo + ?Sized>(self, io: &mut IO) -> PromptResult<String> {
         let initial = self
             .initial_value
@@ -168,7 +156,6 @@ pub(crate) fn suggest_paths(user_input: &str, directory_only: bool) -> Vec<Optio
         .collect()
 }
 
-/// Creates a [`PathPrompt`], mirroring `path()` in `@clack/prompts`.
 pub fn path(message: impl Into<String>) -> PathPrompt {
     PathPrompt::new(message)
 }

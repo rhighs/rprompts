@@ -1,5 +1,3 @@
-//! Callout note box integrated with the Clack guide rail, matching `note()` in `@clack/prompts`.
-
 use std::io::{self, Write};
 
 use crate::ansi::{Style, display_width, paint_one, use_color, wrap_ansi};
@@ -7,31 +5,25 @@ use crate::settings::settings;
 use crate::symbols::Symbols;
 use crate::term::{TerminalIo, get_columns};
 
-/// Custom line formatter type for [`NoteOptions`].
 pub type NoteFormatter = Box<dyn Fn(&str) -> String>;
 
-/// Options for [`note_with`] and [`note_to`].
 #[derive(Default)]
 pub struct NoteOptions {
-    /// Override whether the leading guide bar and left T-connector are rendered.
     pub with_guide: Option<bool>,
-    /// Optional line formatter applied to each wrapped content line.
+
     pub format: Option<NoteFormatter>,
 }
 
 impl NoteOptions {
-    /// Creates default [`NoteOptions`].
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Sets whether the vertical guide rail is connected to this note.
     pub fn with_guide(mut self, enabled: bool) -> Self {
         self.with_guide = Some(enabled);
         self
     }
 
-    /// Sets a formatter applied to every line of the note body.
     pub fn format(mut self, f: impl Fn(&str) -> String + 'static) -> Self {
         self.format = Some(Box::new(f));
         self
@@ -124,12 +116,10 @@ pub(crate) fn render_note(
     format!("{leading_border}{submit_sym}  {styled_title} {top_right}\n{body}\n{bottom_border}\n")
 }
 
-/// Renders a Clack note callout box to stdout.
 pub fn note(message: impl AsRef<str>, title: impl AsRef<str>) -> io::Result<()> {
     note_with(message, title, &NoteOptions::default())
 }
 
-/// Renders a Clack note callout box to stdout with custom [`NoteOptions`].
 pub fn note_with(
     message: impl AsRef<str>,
     title: impl AsRef<str>,
@@ -148,7 +138,6 @@ pub fn note_with(
     out.flush()
 }
 
-/// Renders a Clack note callout box to a custom [`TerminalIo`].
 pub fn note_to<IO: TerminalIo + ?Sized>(
     io: &mut IO,
     message: impl AsRef<str>,

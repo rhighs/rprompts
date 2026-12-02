@@ -1,5 +1,3 @@
-//! Customizable framed box renderer matching `box()` in `@clack/prompts`.
-
 use std::fmt::Write as _;
 use std::io::{self, Write};
 
@@ -8,48 +6,41 @@ use crate::settings::settings;
 use crate::symbols::Symbols;
 use crate::term::{TerminalIo, get_columns};
 
-/// Custom border formatting closure type for [`BoxOptions`].
 pub type BorderFormatter = Box<dyn Fn(&str) -> String>;
 
-/// Horizontal alignment for box titles and content.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BoxAlignment {
-    /// Align text to the left.
     #[default]
     Left,
-    /// Center text horizontally.
+
     Center,
-    /// Align text to the right.
+
     Right,
 }
 
-/// Width sizing strategy for [`box_with`].
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum BoxWidth {
-    /// Automatically size box to fit content and title (up to terminal width).
     #[default]
     Auto,
-    /// Fraction of terminal width in `(0.0..=1.0]` (matching Clack's numeric `width` parameter).
+
     Fraction(f64),
 }
 
-/// Options for [`box_with`] and [`box_to`].
 pub struct BoxOptions {
-    /// Alignment of content lines inside the box (default: `Left`).
     pub content_align: BoxAlignment,
-    /// Alignment of the title in the top border (default: `Left`).
+
     pub title_align: BoxAlignment,
-    /// Width strategy (default: `Auto`).
+
     pub width: BoxWidth,
-    /// Horizontal padding around the title (default: `1`).
+
     pub title_padding: usize,
-    /// Horizontal padding around content lines (default: `2`).
+
     pub content_padding: usize,
-    /// Rounded corners (`╭╮╰╯`) when `true`, square (`┌┐└┘`) when `false` (default: `true`).
+
     pub rounded: bool,
-    /// Override whether the left Clack guide rail is shown.
+
     pub with_guide: Option<bool>,
-    /// Optional formatter applied to border glyphs.
+
     pub format_border: Option<BorderFormatter>,
 }
 
@@ -69,54 +60,45 @@ impl Default for BoxOptions {
 }
 
 impl BoxOptions {
-    /// Creates default [`BoxOptions`].
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Sets horizontal alignment of body content.
     pub fn content_align(mut self, align: BoxAlignment) -> Self {
         self.content_align = align;
         self
     }
 
-    /// Sets horizontal alignment of the box title.
     pub fn title_align(mut self, align: BoxAlignment) -> Self {
         self.title_align = align;
         self
     }
 
-    /// Sets box width strategy.
     pub fn width(mut self, width: BoxWidth) -> Self {
         self.width = width;
         self
     }
 
-    /// Sets horizontal padding around the title.
     pub fn title_padding(mut self, padding: usize) -> Self {
         self.title_padding = padding;
         self
     }
 
-    /// Sets horizontal padding around body content.
     pub fn content_padding(mut self, padding: usize) -> Self {
         self.content_padding = padding;
         self
     }
 
-    /// Selects rounded (`true`) or square (`false`) box corners.
     pub fn rounded(mut self, rounded: bool) -> Self {
         self.rounded = rounded;
         self
     }
 
-    /// Enables or disables the Clack guide rail to the left of the box.
     pub fn with_guide(mut self, enabled: bool) -> Self {
         self.with_guide = Some(enabled);
         self
     }
 
-    /// Sets a custom formatter for border characters.
     pub fn format_border(mut self, f: impl Fn(&str) -> String + 'static) -> Self {
         self.format_border = Some(Box::new(f));
         self
@@ -198,7 +180,6 @@ pub(crate) fn render_box(
         }
     }
 
-    // Match Clack's even boxWidth adjustment.
     if box_width % 2 != 0 {
         if box_width < max_box_width {
             box_width += 1;
@@ -263,14 +244,10 @@ pub(crate) fn render_box(
     out
 }
 
-/// Renders a framed box around `message` with an optional `title` to stdout.
-///
-/// Mirrors `box()` from `@clack/prompts` (named `box_msg` because `box` is a reserved Rust keyword).
 pub fn box_msg(message: impl AsRef<str>, title: impl AsRef<str>) -> io::Result<()> {
     box_with(message, title, &BoxOptions::default())
 }
 
-/// Renders a framed box with custom [`BoxOptions`] to stdout.
 pub fn box_with(
     message: impl AsRef<str>,
     title: impl AsRef<str>,
@@ -289,7 +266,6 @@ pub fn box_with(
     out.flush()
 }
 
-/// Renders a framed box with custom [`BoxOptions`] to a custom [`TerminalIo`].
 pub fn box_to<IO: TerminalIo + ?Sized>(
     io: &mut IO,
     message: impl AsRef<str>,

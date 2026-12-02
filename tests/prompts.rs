@@ -41,11 +41,11 @@ impl Write for SharedBuf {
 fn intro_outro_cancel_and_ascii_fallback() {
     let mut io = TestIo::new(Vec::new());
     intro_to(&mut io, "create-my-app", MessageOptions::new()).unwrap();
-    outro_to(&mut io, "You're all set!", MessageOptions::new()).unwrap();
+    outro_to(&mut io, "All set.", MessageOptions::new()).unwrap();
     cancel_to(&mut io, Some("Aborted."), MessageOptions::new()).unwrap();
     let out = io.output();
     assert!(out.contains("┌  create-my-app\n"), "{out}");
-    assert!(out.contains("│\n└  You're all set!\n\n"), "{out}");
+    assert!(out.contains("│\n└  All set.\n\n"), "{out}");
     assert!(out.contains("└  Aborted.\n\n"), "{out}");
 
     let mut ascii = TestIo::new(Vec::new()).with_unicode(false);
@@ -53,7 +53,7 @@ fn intro_outro_cancel_and_ascii_fallback() {
     outro_to(&mut ascii, "done", MessageOptions::new()).unwrap();
     let aout = ascii.output();
     assert!(aout.contains("T  ascii-mode\n"), "{aout}");
-    assert!(aout.contains("|\n—  done\n\n"), "{aout}");
+    assert!(aout.contains("|\n-  done\n\n"), "{aout}");
 
     let mut no_guide = TestIo::new(Vec::new());
     intro_to(
@@ -113,8 +113,8 @@ fn note_and_box_rendering() {
     let mut bio = TestIo::new(Vec::new()).with_size(50, 24);
     box_to(
         &mut bio,
-        "Hello Clack!",
-        "Greeting",
+        "Box body",
+        "Title",
         &BoxOptions::new()
             .content_align(BoxAlignment::Center)
             .title_align(BoxAlignment::Center)
@@ -124,8 +124,8 @@ fn note_and_box_rendering() {
     .unwrap();
     let bout = bio.output();
     assert!(bout.contains("╭"), "{bout}");
-    assert!(bout.contains("Greeting"), "{bout}");
-    assert!(bout.contains("Hello Clack!"), "{bout}");
+    assert!(bout.contains("Title"), "{bout}");
+    assert!(bout.contains("Box body"), "{bout}");
     assert!(bout.contains("╯"), "{bout}");
 
     let mut sq = TestIo::new(Vec::new()).with_size(40, 24);
@@ -238,7 +238,6 @@ fn task_log_retains_on_error_and_clears_on_success() {
 
 #[test]
 fn text_prompt_cursor_validation_default_and_cancel() {
-    // Type "hi", fail validation, backspace x2, type "rust", left, left, insert "!", enter => "ru!st"
     let mut io = TestIo::new(b"hi\r\x7f\x7frust\x1b[D\x1b[D!\r".to_vec());
     let res = text("Project name?")
         .placeholder("my-app")
@@ -255,7 +254,6 @@ fn text_prompt_cursor_validation_default_and_cancel() {
     assert!(io.plain_output().contains("Too short"));
     assert!(io.plain_output().contains("◇  Project name?"));
 
-    // Empty enter returns default_value
     let mut io_def = TestIo::new(b"\r".to_vec());
     let def = text("Dir?")
         .default_value("./app")
@@ -263,7 +261,6 @@ fn text_prompt_cursor_validation_default_and_cancel() {
         .unwrap();
     assert_eq!(def, "./app");
 
-    // Ctrl-C cancels
     let mut io_cancel = TestIo::new(b"abc\x03".to_vec());
     let cancelled = text("Cancel me").interact_with(&mut io_cancel);
     assert!(is_cancel(&cancelled));
@@ -271,12 +268,10 @@ fn text_prompt_cursor_validation_default_and_cancel() {
 
 #[test]
 fn multiline_double_enter_and_show_submit() {
-    // Double Enter submits after two lines
     let mut io = TestIo::new(b"first line\rsecond line\r\r".to_vec());
     let res = multiline("Bio?").interact_with(&mut io).unwrap();
     assert_eq!(res, "first line\nsecond line");
 
-    // show_submit mode: Enter inserts newline, Tab focuses [ submit ], Enter submits
     let mut io2 = TestIo::new(b"a\rb\t\r".to_vec());
     let res2 = multiline("Notes?")
         .show_submit(true)
@@ -333,7 +328,6 @@ fn confirm_horizontal_vertical_and_shortcuts() {
 
 #[test]
 fn select_skips_disabled_and_uses_initial_value() {
-    // Options: [0: disabled, 1: ts, 2: disabled, 3: rust]. Initial = rust, Up skips 2 -> lands on 1 (ts).
     let mut io = TestIo::new(b"\x1b[A\r".to_vec());
     let picked = select("Pick language")
         .option(OptionItem::new("c", "C").disabled(true))
@@ -356,7 +350,6 @@ fn select_key_direct_shortcut_and_case_sensitivity() {
         .unwrap();
     assert_eq!(picked, "remove");
 
-    // Case sensitive ignores lowercase 'a', accepts 'A'
     let mut io2 = TestIo::new(b"aA".to_vec());
     let picked2 = select_key("Case test")
         .case_sensitive(true)
@@ -368,7 +361,6 @@ fn select_key_direct_shortcut_and_case_sensitivity() {
 
 #[test]
 fn multiselect_validation_toggle_and_all_shortcut() {
-    // Enter on empty triggers required error, then 'a' selects all non-disabled, Enter submits
     let mut io = TestIo::new(b"\ra\r".to_vec());
     let picked = multiselect("Tools?")
         .option(OptionItem::new("fmt", "rustfmt"))
@@ -385,7 +377,6 @@ fn multiselect_validation_toggle_and_all_shortcut() {
 
 #[test]
 fn group_multiselect_toggles_whole_group() {
-    // Cursor starts on group header "Frontend"; Space toggles all Frontend items, Enter submits.
     let mut io = TestIo::new(b" \r".to_vec());
     let picked = group_multiselect("Stack?")
         .group(
@@ -405,7 +396,6 @@ fn group_multiselect_toggles_whole_group() {
 
 #[test]
 fn autocomplete_and_autocomplete_multiselect() {
-    // Type "ru" -> narrows to Rust, Enter submits
     let mut io = TestIo::new(b"ru\r".to_vec());
     let picked = autocomplete("Framework?")
         .placeholder("Type to search...")
@@ -419,7 +409,6 @@ fn autocomplete_and_autocomplete_multiselect() {
     assert_eq!(picked, "rust");
     assert!(io.plain_output().contains("(1 match)"));
 
-    // Multi-select: type "a", Tab selects Astro, backspace, type "s", Tab selects SvelteKit, Enter submits
     let mut mio = TestIo::new(b"a\t\x7fsve\t\r".to_vec());
     let picked_multi = autocomplete_multiselect("Frameworks?")
         .options([
@@ -441,7 +430,6 @@ fn path_prompt_discovers_real_files_and_directories() {
     fs::create_dir_all(dir.join("alpha_dir")).unwrap();
     fs::write(dir.join("beta_file.txt"), b"hello").unwrap();
 
-    // Directory-only mode with trailing slash suggests alpha_dir
     let dir_slash = format!("{}/", dir.display());
     let mut io = TestIo::new(b"\r".to_vec());
     let picked_dir = path("Pick folder")
@@ -451,7 +439,6 @@ fn path_prompt_discovers_real_files_and_directories() {
         .unwrap();
     assert!(picked_dir.ends_with("alpha_dir"), "{picked_dir}");
 
-    // File + dir mode: Down selects beta_file.txt
     let mut io2 = TestIo::new(b"\x1b[B\r".to_vec());
     let picked_file = path("Pick file")
         .directory(false)
@@ -470,7 +457,6 @@ fn date_prompt_digits_leap_year_and_bounds() {
     assert_eq!(days_in_month(2024, 2), 29);
     assert_eq!(days_in_month(2025, 2), 28);
 
-    // Enter 2024-02-29 directly (auto-advances across yyyy -> mm -> dd)
     let mut io = TestIo::new(b"20240229\r".to_vec());
     let picked = date("Pick leap day")
         .format(DateFormat::Ymd)
@@ -480,7 +466,6 @@ fn date_prompt_digits_leap_year_and_bounds() {
         .unwrap();
     assert_eq!(picked, DateValue::new(2024, 2, 29).unwrap());
 
-    // Entering below min_date shows error, then Up on year fixes it
     let mut io2 = TestIo::new(b"20190510\r\x1b[D\x1b[D\x1b[A\r".to_vec());
     let picked2 = date("After 2020")
         .min_date(DateValue::new(2020, 1, 1).unwrap())
