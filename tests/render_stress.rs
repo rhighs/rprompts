@@ -764,20 +764,20 @@ fn edge_cases_empty_and_all_disabled_do_not_panic() {
         .required(false)
         .interact_with(&mut io3)
         .unwrap();
-    assert!(ms.is_empty());
+    assert_eq!(ms, Vec::<&str>::new());
 
     let mut io4 = TestIo::new(b"\r".to_vec());
     let gm = group_multiselect::<&str>("Empty group")
         .required(false)
         .interact_with(&mut io4)
         .unwrap();
-    assert!(gm.is_empty());
+    assert_eq!(gm, Vec::<&str>::new());
 
     let mut io5 = TestIo::new(b"\r".to_vec());
     let am = autocomplete_multiselect::<&str>("Empty auto multi")
         .interact_with(&mut io5)
         .unwrap();
-    assert!(am.is_empty());
+    assert_eq!(am, Vec::<&str>::new());
 
     let mut sio = TestIo::new(Vec::new()).with_size(12, 12);
     log::message_to(&mut sio, "", &LogOptions::new()).unwrap();
