@@ -1,0 +1,37 @@
+[package]
+name = "rprompts"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Beautiful, zero-dependency CLI prompts for Rust — a 1:1 port of @clack/prompts."
+license = "MIT"
+repository = "https://github.com/rhighs/prompts"
+homepage = "https://github.com/rhighs/prompts"
+documentation = "https://docs.rs/rprompts"
+readme = "README.md"
+keywords = ["cli", "prompts", "tui", "terminal", "clack"]
+categories = ["command-line-interface"]
+exclude = [".github/"]
+
+[dependencies]
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+return_self_not_must_use = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+cast_possible_truncation = "allow"
+cast_sign_loss = "allow"
+cast_precision_loss = "allow"
+struct_excessive_bools = "allow"
+too_many_lines = "allow"
+fn_params_excessive_bools = "allow"
