@@ -1,8 +1,10 @@
-use crate::ansi::{Style, display_width, paint, paint_one, wrap_text_with_prefix};
+use crate::ansi::{
+    Style, display_width, paint, paint_one, visual_line_count, wrap_text_with_prefix,
+};
 use crate::error::{PromptError, PromptResult};
 use crate::limit::{LimitOptionsParams, limit_options};
 use crate::prompts::multiselect::{multiselect_instructions, required_error_message};
-use crate::prompts::{OptionItem, step_index};
+use crate::prompts::{OptionItem, prompt_header, step_index};
 use crate::settings::{Action, is_action_key, settings};
 use crate::symbols::{State, Symbols, format_instruction_footer};
 use crate::term::{FrameRenderer, Key, LiveTerminal, TerminalIo};
@@ -249,16 +251,12 @@ impl<T: Clone + PartialEq> GroupMultiSelectPrompt<T> {
         let cols = io.columns();
         let rows = io.rows();
         let gray_bar = paint_one(Style::Gray, syms.bar, color);
-        let title = format!(
-            "{}{}  {}\n",
-            if has_guide {
-                format!("{gray_bar}\n")
-            } else {
-                String::new()
-            },
-            syms.state_symbol(state, color),
-            self.message
-        );
+        let title = prompt_header(cols, has_guide, state, &self.message, &syms, color);
+        let item_cols = if has_guide {
+            cols.saturating_sub(3).max(1)
+        } else {
+            cols
+        };
 
         let focused_group = entries.get(cursor).and_then(|e| match e {
             FlatEntry::GroupHeader { group_index, .. } => Some(*group_index),
@@ -289,7 +287,7 @@ impl<T: Clone + PartialEq> GroupMultiSelectPrompt<T> {
                         st,
                         self.selectable_groups,
                         self.group_spacing,
-                        cols,
+                        item_cols,
                         &syms,
                         color,
                     )
@@ -327,7 +325,7 @@ impl<T: Clone + PartialEq> GroupMultiSelectPrompt<T> {
                         st,
                         self.selectable_groups,
                         self.group_spacing,
-                        cols,
+                        item_cols,
                         &syms,
                         color,
                     )
@@ -408,21 +406,25 @@ impl<T: Clone + PartialEq> GroupMultiSelectPrompt<T> {
                     })
                     .collect::<Vec<_>>()
                     .join("\n");
-                let title_lines = title.split('\n').count();
-                let footer_lines = footer.split('\n').count() + 1;
+                let title_lines = visual_line_count(title.trim_end_matches('\n'), cols);
+                let footer_lines = visual_line_count(&footer, cols);
                 let body = limit_options(LimitOptionsParams {
                     options: &indexed,
                     cursor,
                     max_items: self.max_items,
                     column_padding: display_width(&prefix),
-                    row_padding: title_lines + footer_lines,
+                    row_padding: title_lines + footer_lines + 1,
                     columns: cols,
                     rows,
                     color,
                     style: style_entry,
                 })
                 .join(&format!("\n{prefix}"));
-                format!("{title}{prefix}{body}\n{footer}\n")
+                if body.is_empty() {
+                    format!("{title}{footer}")
+                } else {
+                    format!("{title}{prefix}{body}\n{footer}")
+                }
             }
             State::Initial | State::Active | State::Validating => {
                 let prefix = if has_guide {
@@ -430,7 +432,7 @@ impl<T: Clone + PartialEq> GroupMultiSelectPrompt<T> {
                 } else {
                     String::new()
                 };
-                let title_lines = title.split('\n').count();
+                let title_lines = visual_line_count(title.trim_end_matches('\n'), cols);
                 let instructions = multiselect_instructions(color);
                 let footer_lines = if self.show_instructions {
                     format_instruction_footer(&instructions, has_guide, cols, &syms, color)
@@ -440,20 +442,25 @@ impl<T: Clone + PartialEq> GroupMultiSelectPrompt<T> {
                     Vec::new()
                 };
                 let footer_text = footer_lines.join("\n");
-                let footer_count = footer_lines.len() + 1;
+                let footer_count = footer_lines.len();
                 let body = limit_options(LimitOptionsParams {
                     options: &indexed,
                     cursor,
                     max_items: self.max_items,
                     column_padding: display_width(&prefix),
-                    row_padding: title_lines + footer_count,
+                    row_padding: title_lines + footer_count + 1,
                     columns: cols,
                     rows,
                     color,
                     style: style_entry,
                 })
                 .join(&format!("\n{prefix}"));
-                format!("{title}{prefix}{body}\n{footer_text}\n")
+                match (body.is_empty(), footer_text.is_empty()) {
+                    (true, true) => title.trim_end_matches('\n').to_owned(),
+                    (true, false) => format!("{title}{footer_text}"),
+                    (false, true) => format!("{title}{prefix}{body}"),
+                    (false, false) => format!("{title}{prefix}{body}\n{footer_text}"),
+                }
             }
         }
     }

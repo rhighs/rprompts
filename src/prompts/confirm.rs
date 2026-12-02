@@ -215,7 +215,11 @@ impl ConfirmPrompt {
                 } else {
                     format!(" {} ", paint_one(Style::Dim, "/", color))
                 };
-                format!("{title}{prefix}{yes_str}{sep}{no_str}\n{end}\n")
+                if end.is_empty() {
+                    format!("{title}{prefix}{yes_str}{sep}{no_str}")
+                } else {
+                    format!("{title}{prefix}{yes_str}{sep}{no_str}\n{end}")
+                }
             }
         }
     }

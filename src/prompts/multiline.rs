@@ -1,6 +1,6 @@
 use crate::ansi::{Style, paint, paint_one, wrap_text_with_prefix};
 use crate::error::{PromptError, PromptResult};
-use crate::prompts::render_placeholder;
+use crate::prompts::{guide_end, guide_prefix, prompt_header, render_placeholder};
 use crate::settings::settings;
 use crate::symbols::State;
 use crate::term::{FrameRenderer, Key, LiveTerminal, TerminalIo};
@@ -403,16 +403,7 @@ impl MultiLinePrompt {
         let color = io.color();
         let cols = io.columns();
         let gray_bar = paint_one(Style::Gray, syms.bar, color);
-        let title = format!(
-            "{}{}  {}\n",
-            if has_guide {
-                format!("{gray_bar}\n")
-            } else {
-                String::new()
-            },
-            syms.state_symbol(state, color),
-            self.message
-        );
+        let title = prompt_header(cols, has_guide, state, &self.message, &syms, color);
 
         let user_input = if buf.is_empty() {
             render_placeholder(self.placeholder.as_deref(), color)
@@ -433,15 +424,19 @@ impl MultiLinePrompt {
 
         match state {
             State::Error => {
-                let prefix = format!("{}  ", paint_one(Style::Yellow, syms.bar, color));
+                let prefix = guide_prefix(has_guide, Style::Yellow, &syms, color);
                 let lines = if has_guide {
                     wrap_text_with_prefix(cols, &user_input, &prefix, None, None, None)
                 } else {
                     user_input
                 };
-                let end = paint_one(Style::Yellow, syms.bar_end, color);
+                let end = if has_guide {
+                    format!("{}  ", paint_one(Style::Yellow, syms.bar_end, color))
+                } else {
+                    String::new()
+                };
                 format!(
-                    "{title}{lines}\n{end}  {}{submit_button}\n",
+                    "{title}{lines}\n{end}{}{submit_button}",
                     paint_one(Style::Yellow, error, color)
                 )
             }
@@ -467,25 +462,26 @@ impl MultiLinePrompt {
                 } else {
                     strike(value)
                 };
-                format!("{title}{lines}")
+                let tail = if !value.trim().is_empty() && has_guide {
+                    format!("\n{gray_bar}")
+                } else {
+                    String::new()
+                };
+                format!("{title}{lines}{tail}")
             }
             State::Initial | State::Active | State::Validating => {
-                let prefix = if has_guide {
-                    format!("{}  ", paint_one(Style::Cyan, syms.bar, color))
-                } else {
-                    String::new()
-                };
-                let end = if has_guide {
-                    paint_one(Style::Cyan, syms.bar_end, color)
-                } else {
-                    String::new()
-                };
+                let prefix = guide_prefix(has_guide, Style::Cyan, &syms, color);
+                let end = guide_end(has_guide, Style::Cyan, &syms, color);
                 let lines = if has_guide {
                     wrap_text_with_prefix(cols, &user_input, &prefix, None, None, None)
                 } else {
                     user_input
                 };
-                format!("{title}{lines}\n{end}{submit_button}\n")
+                if end.is_empty() && submit_button.is_empty() {
+                    format!("{title}{lines}")
+                } else {
+                    format!("{title}{lines}\n{end}{submit_button}")
+                }
             }
         }
     }

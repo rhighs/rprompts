@@ -56,6 +56,8 @@ pub enum Key {
     CtrlW,
 
     Char(char),
+
+    Unknown,
 }
 
 pub trait TerminalIo {
@@ -424,7 +426,7 @@ impl FrameRenderer {
         io: &mut IO,
         frame: &str,
     ) -> io::Result<()> {
-        if self.prev_rows > 0 {
+        if self.prev_rows > 0 && io.is_tty() {
             io.clear_lines(self.prev_rows)?;
         }
         io.write_str(frame)?;
@@ -483,19 +485,19 @@ fn read_escape_sequence<R: Read>(reader: &mut R) -> Key {
                     b'D' => Key::Left,
                     b'H' => Key::Home,
                     b'F' => Key::End,
-                    _ => Key::Escape,
+                    _ => Key::Unknown,
                 },
-                _ => Key::Escape,
+                _ => Key::Unknown,
             }
         }
-        _ => Key::Escape,
+        _ => Key::Unknown,
     }
 }
 
 fn read_csi<R: Read>(reader: &mut R) -> Key {
-    let mut seq = Vec::with_capacity(8);
+    let mut seq = Vec::with_capacity(16);
     let mut buf = [0u8; 1];
-    while seq.len() < 16 {
+    while seq.len() < 32 {
         let Ok(1) = reader.read(&mut buf) else {
             break;
         };
@@ -516,16 +518,15 @@ fn read_csi<R: Read>(reader: &mut R) -> Key {
         b"5~" => Key::PageUp,
         b"6~" => Key::PageDown,
         b"Z" => Key::BackTab,
-
         b"13;2u" | b"13;3u" | b"27;2;13~" => Key::Newline,
         _ => match seq.last().copied() {
-            Some(b'A') => Key::Up,
-            Some(b'B') => Key::Down,
-            Some(b'C') => Key::Right,
-            Some(b'D') => Key::Left,
-            Some(b'H') => Key::Home,
-            Some(b'F') => Key::End,
-            _ => Key::Escape,
+            Some(b'A') if seq.contains(&b';') => Key::Up,
+            Some(b'B') if seq.contains(&b';') => Key::Down,
+            Some(b'C') if seq.contains(&b';') => Key::Right,
+            Some(b'D') if seq.contains(&b';') => Key::Left,
+            Some(b'H') if seq.contains(&b';') => Key::Home,
+            Some(b'F') if seq.contains(&b';') => Key::End,
+            _ => Key::Unknown,
         },
     }
 }

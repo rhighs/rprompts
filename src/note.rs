@@ -1,6 +1,8 @@
 use std::io::{self, Write};
 
-use crate::ansi::{Style, display_width, paint_one, use_color, wrap_ansi};
+use crate::ansi::{
+    Style, display_width, paint_one, sanitize_control_text, truncate_visible, use_color, wrap_ansi,
+};
 use crate::settings::settings;
 use crate::symbols::Symbols;
 use crate::term::{TerminalIo, get_columns};
@@ -57,8 +59,21 @@ pub(crate) fn render_note(
     let default_fmt = |line: &str| line.to_owned();
     let fmt: &dyn Fn(&str) -> String = opts.format.as_deref().unwrap_or(&default_fmt);
 
+    let clean_message = sanitize_control_text(message);
+    let raw_title = sanitize_control_text(title).replace('\n', " ");
+    let max_title_width = columns.saturating_sub(6).max(1);
+    let clean_title = if display_width(&raw_title) > max_title_width {
+        if max_title_width >= 3 {
+            format!("{}...", truncate_visible(&raw_title, max_title_width - 3))
+        } else {
+            truncate_visible(&raw_title, max_title_width)
+        }
+    } else {
+        raw_title
+    };
+
     let wrap_width = columns.saturating_sub(6).max(1);
-    let wrapped = wrap_with_format(message, wrap_width, fmt);
+    let wrapped = wrap_with_format(&clean_message, wrap_width, fmt);
     let mut lines: Vec<String> = Vec::new();
     lines.push(String::new());
     for line in wrapped.split('\n') {
@@ -66,7 +81,7 @@ pub(crate) fn render_note(
     }
     lines.push(String::new());
 
-    let title_len = display_width(title);
+    let title_len = display_width(&clean_title);
     let max_line = lines.iter().map(|ln| display_width(ln)).max().unwrap_or(0);
     let len = max_line.max(title_len) + 2;
 
@@ -111,7 +126,7 @@ pub(crate) fn render_note(
         color,
     );
     let submit_sym = paint_one(Style::Green, symbols.step_submit, color);
-    let styled_title = paint_one(Style::Reset, title, color);
+    let styled_title = paint_one(Style::Reset, &clean_title, color);
 
     format!("{leading_border}{submit_sym}  {styled_title} {top_right}\n{body}\n{bottom_border}\n")
 }

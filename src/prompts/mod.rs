@@ -12,7 +12,7 @@ pub mod text;
 
 use std::fmt;
 
-use crate::ansi::{Style, paint, paint_one};
+use crate::ansi::{Style, paint, paint_one, wrap_text_with_prefix};
 use crate::symbols::{State, Symbols};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -212,6 +212,7 @@ pub(crate) fn guide_end(has_guide: bool, style: Style, syms: &Symbols, color: bo
 }
 
 pub(crate) fn prompt_header(
+    columns: usize,
     has_guide: bool,
     state: State,
     message: &str,
@@ -223,7 +224,14 @@ pub(crate) fn prompt_header(
     } else {
         String::new()
     };
-    format!("{lead}{}  {message}\n", syms.state_symbol(state, color))
+    let first = format!("{}  ", syms.state_symbol(state, color));
+    let cont = if has_guide {
+        format!("{}  ", syms.state_bar(state, color))
+    } else {
+        String::new()
+    };
+    let wrapped = wrap_text_with_prefix(columns, message, &cont, Some(&first), None, None);
+    format!("{lead}{wrapped}\n")
 }
 
 pub(crate) fn step_index(

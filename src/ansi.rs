@@ -332,12 +332,22 @@ fn update_active_sgr(active: &mut Vec<String>, seq: &str) {
     }
 }
 
-pub fn wrap_ansi(text: &str, max_width: usize) -> String {
-    if max_width == 0 {
+pub(crate) fn sanitize_control_text(text: &str) -> String {
+    if !text.contains('\r') && !text.contains('\t') {
         return text.to_owned();
     }
+    text.replace("\r\n", "\n")
+        .replace('\r', "")
+        .replace('\t', "    ")
+}
+
+pub fn wrap_ansi(text: &str, max_width: usize) -> String {
+    let clean = sanitize_control_text(text);
+    if max_width == 0 {
+        return clean;
+    }
     let mut result_lines = Vec::new();
-    for raw_line in text.split('\n') {
+    for raw_line in clean.split('\n') {
         if raw_line.is_empty() {
             result_lines.push(String::new());
             continue;
@@ -457,13 +467,38 @@ pub fn wrap_text_with_prefix(
 
 pub fn visual_line_count(frame: &str, columns: usize) -> usize {
     let cols = columns.max(1);
-    frame
-        .split('\n')
-        .map(|line| {
-            let w = display_width(line);
-            if w == 0 { 1 } else { w.div_ceil(cols) }
-        })
-        .sum()
+    let mut total = 0usize;
+    for raw_line in frame.split('\n') {
+        let stripped = strip_ansi(raw_line);
+        let mut rows = 1usize;
+        let mut col = 0usize;
+        for ch in stripped.chars() {
+            if ch == '\r' {
+                col = 0;
+                continue;
+            }
+            let w = if ch == '\t' {
+                ((col / 8) + 1) * 8 - col
+            } else {
+                char_width(ch)
+            };
+            if w == 0 {
+                continue;
+            }
+            if col > 0 && col + w > cols {
+                rows += 1;
+                col = w.min(cols);
+            } else {
+                col += w;
+                if col > cols {
+                    rows += 1;
+                    col = w.min(cols);
+                }
+            }
+        }
+        total += rows;
+    }
+    total
 }
 
 #[cfg(test)]

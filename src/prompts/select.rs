@@ -1,4 +1,6 @@
-use crate::ansi::{Style, display_width, paint, paint_one, wrap_text_with_prefix};
+use crate::ansi::{
+    Style, display_width, paint, paint_one, visual_line_count, wrap_text_with_prefix,
+};
 use crate::error::{PromptError, PromptResult};
 use crate::limit::{LimitOptionsParams, limit_options};
 use crate::prompts::{OptionItem, format_multiline_label, step_index};
@@ -206,7 +208,7 @@ impl<T: Clone + PartialEq> SelectPrompt<T> {
                 } else {
                     String::new()
                 };
-                let title_lines = title.split('\n').count();
+                let title_lines = visual_line_count(title.trim_end_matches('\n'), cols);
                 let instructions = vec![
                     format!("{} navigate", paint_one(Style::Dim, "up/down:", color)),
                     format!("{} confirm", paint_one(Style::Dim, "enter:", color)),
@@ -219,14 +221,14 @@ impl<T: Clone + PartialEq> SelectPrompt<T> {
                     Vec::new()
                 };
                 let footer_text = footer_lines.join("\n");
-                let footer_line_count = footer_lines.len() + 1;
+                let footer_line_count = footer_lines.len();
 
                 let limited = limit_options(LimitOptionsParams {
                     options: &self.options,
                     cursor,
                     max_items: self.max_items,
                     column_padding: display_width(&prefix),
-                    row_padding: title_lines + footer_line_count,
+                    row_padding: title_lines + footer_line_count + 1,
                     columns: cols,
                     rows,
                     color,
@@ -242,7 +244,11 @@ impl<T: Clone + PartialEq> SelectPrompt<T> {
                     },
                 });
                 let body = limited.join(&format!("\n{prefix}"));
-                format!("{title}{prefix}{body}\n{footer_text}\n")
+                if footer_text.is_empty() {
+                    format!("{title}{prefix}{body}")
+                } else {
+                    format!("{title}{prefix}{body}\n{footer_text}")
+                }
             }
         }
     }

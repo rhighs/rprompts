@@ -1,7 +1,7 @@
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
 
-use crate::ansi::{Style, display_width, paint_one, strip_destructive_ansi, use_color};
+use crate::ansi::{Style, paint_one, strip_destructive_ansi, use_color, visual_line_count};
 use crate::log::{LogOptions, format_log_lines};
 use crate::settings::is_ci;
 use crate::symbols::{Symbols, is_unicode_supported};
@@ -72,18 +72,21 @@ impl TaskLogInner {
         if self.buffers.is_empty() {
             return;
         }
-        let bar_size = 3usize;
         let cols = self.columns.max(1);
         let mut lines = 0usize;
         if clear_title {
-            lines += self.spacing + 2;
+            let title_rows = visual_line_count(
+                &format!("{}  {}", self.symbols().step_submit, self.title),
+                cols,
+            );
+            lines += self.spacing + 1 + title_rows;
         }
         for buf in &self.buffers {
             let mut text = match &buf.result {
                 Some(res) => res.message.clone(),
                 None => buf.value.clone(),
             };
-            if text.is_empty() {
+            if buf.result.is_none() && text.is_empty() {
                 continue;
             }
             if buf.result.is_none()
@@ -99,7 +102,7 @@ impl TaskLogInner {
                     if line.is_empty() {
                         1
                     } else {
-                        (display_width(line) + bar_size).div_ceil(cols)
+                        visual_line_count(&format!("|  {line}"), cols)
                     }
                 })
                 .sum();
@@ -343,7 +346,7 @@ impl TaskLog {
 
     pub fn limit(self, limit: usize) -> Self {
         if let Ok(mut guard) = self.inner.lock() {
-            guard.limit = Some(limit);
+            guard.limit = Some(limit.max(1));
         }
         self
     }

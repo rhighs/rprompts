@@ -2,6 +2,7 @@ use std::fmt;
 
 use crate::ansi::{Style, paint, paint_one};
 use crate::error::{PromptError, PromptResult};
+use crate::prompts::prompt_header;
 use crate::settings::settings;
 use crate::symbols::State;
 use crate::term::{FrameRenderer, Key, LiveTerminal, TerminalIo};
@@ -527,16 +528,7 @@ impl DatePrompt {
         let syms = io.symbols();
         let color = io.color();
         let gray_bar = paint_one(Style::Gray, syms.bar, color);
-        let title = format!(
-            "{}{}  {}\n",
-            if has_guide {
-                format!("{gray_bar}\n")
-            } else {
-                String::new()
-            },
-            syms.state_symbol(state, color),
-            self.message
-        );
+        let title = prompt_header(io.columns(), has_guide, state, &self.message, &syms, color);
         let render_state = if state == State::Initial {
             State::Active
         } else {
@@ -566,7 +558,7 @@ impl DatePrompt {
                     String::new()
                 };
                 format!(
-                    "{}\n{bar}{user_input}\n{bar_end}{err_text}\n",
+                    "{}\n{bar}{user_input}\n{bar_end}{err_text}",
                     title.trim_end()
                 )
             }
@@ -616,7 +608,11 @@ impl DatePrompt {
                     .as_deref()
                     .map(|e| format!("\n{bar}{}", paint_one(Style::Yellow, e, color)))
                     .unwrap_or_default();
-                format!("{title}{bar}{user_input}{inline}\n{bar_end}\n")
+                if bar_end.is_empty() {
+                    format!("{title}{bar}{user_input}{inline}")
+                } else {
+                    format!("{title}{bar}{user_input}{inline}\n{bar_end}")
+                }
             }
         }
     }

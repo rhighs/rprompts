@@ -1,4 +1,4 @@
-use crate::ansi::{Style, paint, paint_one};
+use crate::ansi::{Style, paint, paint_one, wrap_text_with_prefix};
 use crate::error::{PromptError, PromptResult};
 use crate::prompts::{TextBuffer, guide_end, guide_prefix, prompt_header, render_placeholder};
 use crate::settings::settings;
@@ -164,8 +164,9 @@ impl TextPrompt {
         let has_guide = self.with_guide.unwrap_or_else(|| settings().with_guide);
         let syms = io.symbols();
         let color = io.color();
+        let cols = io.columns();
         let gray_bar = paint_one(Style::Gray, syms.bar, color);
-        let title = prompt_header(has_guide, state, &self.message, &syms, color);
+        let title = prompt_header(cols, has_guide, state, &self.message, &syms, color);
         let user_input = if buf.is_empty() {
             render_placeholder(self.placeholder.as_deref(), color)
         } else {
@@ -176,8 +177,9 @@ impl TextPrompt {
             State::Validating => {
                 let p = guide_prefix(has_guide, Style::Cyan, &syms, color);
                 let e = guide_end(has_guide, Style::Cyan, &syms, color);
+                let sep = if e.is_empty() { "" } else { "  " };
                 format!(
-                    "{title}{p}{}\n{e}  {}\n",
+                    "{title}{p}{}\n{e}{sep}{}",
                     paint_one(Style::Dim, &user_input, color),
                     paint_one(Style::Dim, "Validating...", color)
                 )
@@ -188,48 +190,44 @@ impl TextPrompt {
                 let err = if error.is_empty() {
                     String::new()
                 } else {
-                    format!("  {}", paint_one(Style::Yellow, error, color))
+                    let sep = if e.is_empty() { "" } else { "  " };
+                    format!("{sep}{}", paint_one(Style::Yellow, error, color))
                 };
-                format!("{}\n{p}{user_input}\n{e}{err}\n", title.trim_end())
+                format!("{}\n{p}{user_input}\n{e}{err}", title.trim_end())
             }
             State::Submit => {
-                let val = if value.is_empty() {
-                    String::new()
-                } else {
-                    format!(
-                        "{}{}",
-                        if has_guide { "  " } else { "" },
-                        paint_one(Style::Dim, value, color)
-                    )
-                };
-                let bar = if has_guide { gray_bar } else { String::new() };
-                format!("{title}{bar}{val}")
+                if value.is_empty() {
+                    let bar = if has_guide { gray_bar } else { String::new() };
+                    return format!("{title}{bar}");
+                }
+                let p = guide_prefix(has_guide, Style::Gray, &syms, color);
+                let dim = |s: &str| paint_one(Style::Dim, s, color);
+                let wrapped = wrap_text_with_prefix(cols, value, &p, None, None, Some(&dim));
+                format!("{title}{wrapped}")
             }
             State::Cancel => {
-                let val = if value.is_empty() {
-                    String::new()
-                } else {
-                    format!(
-                        "  {}",
-                        paint(&[Style::Strikethrough, Style::Dim], value, color)
-                    )
-                };
-                let bar = if has_guide {
-                    gray_bar.clone()
-                } else {
-                    String::new()
-                };
+                if value.is_empty() {
+                    let bar = if has_guide { gray_bar } else { String::new() };
+                    return format!("{title}{bar}");
+                }
+                let p = guide_prefix(has_guide, Style::Gray, &syms, color);
+                let strike = |s: &str| paint(&[Style::Strikethrough, Style::Dim], s, color);
+                let wrapped = wrap_text_with_prefix(cols, value, &p, None, None, Some(&strike));
                 let tail = if !value.trim().is_empty() && has_guide {
                     format!("\n{gray_bar}")
                 } else {
                     String::new()
                 };
-                format!("{title}{bar}{val}{tail}")
+                format!("{title}{wrapped}{tail}")
             }
             State::Initial | State::Active => {
                 let p = guide_prefix(has_guide, Style::Cyan, &syms, color);
                 let e = guide_end(has_guide, Style::Cyan, &syms, color);
-                format!("{title}{p}{user_input}\n{e}\n")
+                if e.is_empty() {
+                    format!("{title}{p}{user_input}")
+                } else {
+                    format!("{title}{p}{user_input}\n{e}")
+                }
             }
         }
     }

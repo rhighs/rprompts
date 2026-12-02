@@ -1,7 +1,7 @@
-use crate::ansi::{Style, display_width, paint, paint_one};
+use crate::ansi::{Style, display_width, paint, paint_one, visual_line_count};
 use crate::error::{PromptError, PromptResult};
 use crate::limit::{LimitOptionsParams, limit_options};
-use crate::prompts::{OptionItem, TextBuffer, step_index};
+use crate::prompts::{OptionItem, TextBuffer, prompt_header, step_index};
 use crate::settings::settings;
 use crate::symbols::{State, Symbols};
 use crate::term::{FrameRenderer, Key, LiveTerminal, TerminalIo};
@@ -175,7 +175,6 @@ where
     let placeholder = view.placeholder;
     let instructions = view.instructions;
     let max_items = view.max_items;
-    let gray_bar = paint_one(Style::Gray, syms.bar, color);
     let bar_style = if ss.state == State::Error {
         Style::Yellow
     } else {
@@ -216,11 +215,12 @@ where
         )
     };
 
-    let mut lines = Vec::new();
-    if has_guide {
-        lines.push(gray_bar);
-    }
-    lines.push(format!("{}  {message}", syms.state_symbol(ss.state, color)));
+    let title = prompt_header(cols, has_guide, ss.state, message, &syms, color);
+    let mut lines: Vec<String> = title
+        .trim_end_matches('\n')
+        .split('\n')
+        .map(ToOwned::to_owned)
+        .collect();
     if has_guide {
         lines.push(guide_bar);
     }
@@ -255,7 +255,9 @@ where
             cursor: ss.cursor,
             max_items,
             column_padding: display_width(&guide_prefix),
-            row_padding: lines.len() + footers.len(),
+            row_padding: visual_line_count(&lines.join("\n"), cols)
+                + visual_line_count(&footers.join("\n"), cols)
+                + 1,
             columns: cols,
             rows,
             color,
@@ -271,6 +273,7 @@ where
 }
 
 fn render_terminal_frame(
+    cols: usize,
     has_guide: bool,
     message: &str,
     state: State,
@@ -284,15 +287,13 @@ fn render_terminal_frame(
     } else {
         String::new()
     };
-    let head = if has_guide {
-        format!("{gray_bar}\n")
+    let head = prompt_header(cols, has_guide, state, message, syms, color);
+    let tail = if state == State::Cancel && has_guide && !body.trim().is_empty() {
+        format!("\n{gray_bar}")
     } else {
         String::new()
     };
-    format!(
-        "{head}{}  {message}\n{prefix}{body}",
-        syms.state_symbol(state, color)
-    )
+    format!("{head}{prefix}{body}{tail}")
 }
 
 pub struct AutocompletePrompt<T> {
@@ -461,6 +462,7 @@ impl<T: Clone + PartialEq> AutocompletePrompt<T> {
                     .map(|o| paint_one(Style::Dim, &o.label, color))
                     .unwrap_or_default();
                 render_terminal_frame(
+                    io.columns(),
                     has_guide,
                     &self.message,
                     State::Submit,
@@ -476,7 +478,15 @@ impl<T: Clone + PartialEq> AutocompletePrompt<T> {
                 } else {
                     paint(&[Style::Strikethrough, Style::Dim], &input, color)
                 };
-                render_terminal_frame(has_guide, &self.message, State::Cancel, &text, &syms, color)
+                render_terminal_frame(
+                    io.columns(),
+                    has_guide,
+                    &self.message,
+                    State::Cancel,
+                    &text,
+                    &syms,
+                    color,
+                )
             }
             _ => {
                 let mut instructions = vec![format!(
@@ -676,7 +686,15 @@ impl<T: Clone + PartialEq> AutocompleteMultiSelectPrompt<T> {
                     &format!("{} items selected", selected.len()),
                     color,
                 );
-                render_terminal_frame(has_guide, &self.message, State::Submit, &text, &syms, color)
+                render_terminal_frame(
+                    io.columns(),
+                    has_guide,
+                    &self.message,
+                    State::Submit,
+                    &text,
+                    &syms,
+                    color,
+                )
             }
             State::Cancel => {
                 let text = paint(
@@ -684,7 +702,15 @@ impl<T: Clone + PartialEq> AutocompleteMultiSelectPrompt<T> {
                     &ss.buf.as_string(),
                     color,
                 );
-                render_terminal_frame(has_guide, &self.message, State::Cancel, &text, &syms, color)
+                render_terminal_frame(
+                    io.columns(),
+                    has_guide,
+                    &self.message,
+                    State::Cancel,
+                    &text,
+                    &syms,
+                    color,
+                )
             }
             _ => {
                 let toggle = if ss.navigating { "space/tab:" } else { "tab:" };

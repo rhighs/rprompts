@@ -1,4 +1,6 @@
-use crate::ansi::{Style, display_width, paint, paint_one, wrap_text_with_prefix};
+use crate::ansi::{
+    Style, display_width, paint, paint_one, visual_line_count, wrap_text_with_prefix,
+};
 use crate::error::{PromptError, PromptResult};
 use crate::limit::{LimitOptionsParams, limit_options};
 use crate::prompts::{OptionItem, format_multiline_label, step_index};
@@ -316,21 +318,25 @@ impl<T: Clone + PartialEq> MultiSelectPrompt<T> {
                     })
                     .collect::<Vec<_>>()
                     .join("\n");
-                let title_lines = title.split('\n').count();
-                let footer_lines = footer.split('\n').count() + 1;
+                let title_lines = visual_line_count(title.trim_end_matches('\n'), cols);
+                let footer_lines = visual_line_count(&footer, cols);
                 let body = limit_options(LimitOptionsParams {
                     options: &indexed,
                     cursor,
                     max_items: self.max_items,
                     column_padding: display_width(&prefix),
-                    row_padding: title_lines + footer_lines,
+                    row_padding: title_lines + footer_lines + 1,
                     columns: cols,
                     rows,
                     color,
                     style: style_option,
                 })
                 .join(&format!("\n{prefix}"));
-                format!("{title}{prefix}{body}\n{footer}\n")
+                if body.is_empty() {
+                    format!("{title}{footer}")
+                } else {
+                    format!("{title}{prefix}{body}\n{footer}")
+                }
             }
             State::Initial | State::Active | State::Validating => {
                 let prefix = if has_guide {
@@ -338,7 +344,7 @@ impl<T: Clone + PartialEq> MultiSelectPrompt<T> {
                 } else {
                     String::new()
                 };
-                let title_lines = title.split('\n').count();
+                let title_lines = visual_line_count(title.trim_end_matches('\n'), cols);
                 let instructions = multiselect_instructions(color);
                 let footer_lines = if self.show_instructions {
                     format_instruction_footer(&instructions, has_guide, cols, &syms, color)
@@ -348,20 +354,25 @@ impl<T: Clone + PartialEq> MultiSelectPrompt<T> {
                     Vec::new()
                 };
                 let footer_text = footer_lines.join("\n");
-                let footer_count = footer_lines.len() + 1;
+                let footer_count = footer_lines.len();
                 let body = limit_options(LimitOptionsParams {
                     options: &indexed,
                     cursor,
                     max_items: self.max_items,
                     column_padding: display_width(&prefix),
-                    row_padding: title_lines + footer_count,
+                    row_padding: title_lines + footer_count + 1,
                     columns: cols,
                     rows,
                     color,
                     style: style_option,
                 })
                 .join(&format!("\n{prefix}"));
-                format!("{title}{prefix}{body}\n{footer_text}\n")
+                match (body.is_empty(), footer_text.is_empty()) {
+                    (true, true) => title.trim_end_matches('\n').to_owned(),
+                    (true, false) => format!("{title}{footer_text}"),
+                    (false, true) => format!("{title}{prefix}{body}"),
+                    (false, false) => format!("{title}{prefix}{body}\n{footer_text}"),
+                }
             }
         }
     }

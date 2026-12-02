@@ -1,7 +1,9 @@
 use std::fmt::Write as _;
 use std::io::{self, Write};
 
-use crate::ansi::{Style, display_width, paint_one, truncate_visible, use_color, wrap_ansi};
+use crate::ansi::{
+    Style, display_width, paint_one, sanitize_control_text, truncate_visible, use_color, wrap_ansi,
+};
 use crate::settings::settings;
 use crate::symbols::Symbols;
 use crate::term::{TerminalIo, get_columns};
@@ -157,26 +159,35 @@ pub(crate) fn render_box(
     let h_sym = fmt_border(symbols.bar_h);
     let v_sym = fmt_border(symbols.bar);
 
+    let clean_message = sanitize_control_text(message);
+    let clean_title = sanitize_control_text(title).replace('\n', " ");
+
     let line_prefix_width = display_width(&line_prefix);
-    let title_width = display_width(title);
+    let title_width = display_width(&clean_title);
     let max_box_width = columns.saturating_sub(line_prefix_width).max(4);
 
     let frac = match opts.width {
         BoxWidth::Auto => 1.0,
-        BoxWidth::Fraction(f) => f.clamp(0.1, 1.0),
+        BoxWidth::Fraction(f) => {
+            if f.is_nan() {
+                1.0
+            } else {
+                f.clamp(0.1, 1.0)
+            }
+        }
     };
     let mut box_width = ((columns as f64 * frac).floor() as usize)
         .saturating_sub(line_prefix_width)
-        .max(4);
+        .clamp(4, max_box_width);
 
     if opts.width == BoxWidth::Auto {
         let mut longest = title_width + opts.title_padding * 2;
-        for line in message.split('\n') {
+        for line in clean_message.split('\n') {
             longest = longest.max(display_width(line) + opts.content_padding * 2);
         }
         let candidate = longest + border_total_width;
         if candidate < box_width {
-            box_width = candidate;
+            box_width = candidate.max(4);
         }
     }
 
@@ -192,12 +203,12 @@ pub(crate) fn render_box(
     let max_title_len = inner_width.saturating_sub(opts.title_padding * 2);
     let truncated_title = if title_width > max_title_len {
         if max_title_len >= 3 {
-            format!("{}...", truncate_visible(title, max_title_len - 3))
+            format!("{}...", truncate_visible(&clean_title, max_title_len - 3))
         } else {
-            truncate_visible(title, max_title_len)
+            truncate_visible(&clean_title, max_title_len)
         }
     } else {
-        title.to_owned()
+        clean_title
     };
 
     let (title_pad_left, title_pad_right) = padding_for_line(
@@ -208,7 +219,7 @@ pub(crate) fn render_box(
     );
 
     let content_wrap_width = inner_width.saturating_sub(opts.content_padding * 2).max(1);
-    let wrapped = wrap_ansi(message, content_wrap_width);
+    let wrapped = wrap_ansi(&clean_message, content_wrap_width);
 
     let mut out = String::new();
     let _ = writeln!(

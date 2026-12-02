@@ -1,6 +1,6 @@
 use crate::ansi::{Style, paint, paint_one, wrap_text_with_prefix};
 use crate::error::{PromptError, PromptResult};
-use crate::prompts::step_index;
+use crate::prompts::{prompt_header, step_index};
 use crate::settings::{Action, is_action_key, settings};
 use crate::symbols::State;
 use crate::term::{FrameRenderer, Key, LiveTerminal, TerminalIo};
@@ -181,16 +181,7 @@ impl<T: Clone + PartialEq> SelectKeyPrompt<T> {
         let color = io.color();
         let cols = io.columns();
         let gray_bar = paint_one(Style::Gray, syms.bar, color);
-        let title = format!(
-            "{}{}  {}\n",
-            if has_guide {
-                format!("{gray_bar}\n")
-            } else {
-                String::new()
-            },
-            syms.state_symbol(state, color),
-            self.message
-        );
+        let title = prompt_header(cols, has_guide, state, &self.message, &syms, color);
 
         match state {
             State::Submit => {
@@ -246,7 +237,11 @@ impl<T: Clone + PartialEq> SelectKeyPrompt<T> {
                     })
                     .collect::<Vec<_>>()
                     .join("\n");
-                format!("{title}{body}\n{end}\n")
+                if end.is_empty() {
+                    format!("{title}{body}")
+                } else {
+                    format!("{title}{body}\n{end}")
+                }
             }
         }
     }

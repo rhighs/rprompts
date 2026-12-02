@@ -148,7 +148,7 @@ impl PasswordPrompt {
         let color = io.color();
         let mask = self.mask.as_deref().unwrap_or(syms.password_mask);
         let gray_bar = paint_one(Style::Gray, syms.bar, color);
-        let title = prompt_header(has_guide, state, &self.message, &syms, color);
+        let title = prompt_header(io.columns(), has_guide, state, &self.message, &syms, color);
         let masked = buf.masked(mask);
 
         match state {
@@ -160,7 +160,7 @@ impl PasswordPrompt {
                     String::new()
                 };
                 format!(
-                    "{}\n{p}{masked}\n{e}{}\n",
+                    "{}\n{p}{masked}\n{e}{}",
                     title.trim_end(),
                     paint_one(Style::Yellow, error, color)
                 )
@@ -192,7 +192,11 @@ impl PasswordPrompt {
                 let p = guide_prefix(has_guide, Style::Cyan, &syms, color);
                 let e = guide_end(has_guide, Style::Cyan, &syms, color);
                 let input = buf.render_masked_with_cursor(mask, color);
-                format!("{title}{p}{input}\n{e}\n")
+                if e.is_empty() {
+                    format!("{title}{p}{input}")
+                } else {
+                    format!("{title}{p}{input}\n{e}")
+                }
             }
         }
     }

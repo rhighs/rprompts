@@ -4,7 +4,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use crate::ansi::{Style, paint_one, use_color, wrap_ansi};
+use crate::ansi::{Style, paint_one, use_color, visual_line_count, wrap_ansi};
 use crate::settings::{is_accessible, is_ci, settings};
 use crate::symbols::{Symbols, is_unicode_supported};
 use crate::term::{get_columns, is_tty};
@@ -27,6 +27,7 @@ struct SpinnerShared {
     message: String,
     prev_message: Option<String>,
     prev_frame: String,
+    wrote_guide: bool,
     origin: Instant,
     active: bool,
     stopped: bool,
@@ -96,6 +97,7 @@ impl Spinner {
                 message: String::new(),
                 prev_message: None,
                 prev_frame: String::new(),
+                wrote_guide: false,
                 origin: Instant::now(),
                 active: false,
                 stopped: false,
@@ -206,6 +208,7 @@ impl Spinner {
             guard.message = remove_trailing_dots(msg.as_ref());
             guard.prev_message = None;
             guard.prev_frame.clear();
+            guard.wrote_guide = false;
             guard.origin = Instant::now();
 
             if accessible {
@@ -221,6 +224,7 @@ impl Spinner {
                 if has_guide {
                     let bar = format!("{}\n", paint_one(Style::Gray, symbols.bar, self.color));
                     let _ = guard.writer.write_all(bar.as_bytes());
+                    guard.wrote_guide = true;
                 }
                 let _ = guard.writer.flush();
             }
@@ -369,6 +373,10 @@ impl Spinner {
 
         if !accessible {
             clear_prev_message(&mut guard, self.ci, self.columns);
+            if silent && !self.ci && guard.wrote_guide {
+                let _ = guard.writer.write_all(b"\x1b[1A\r\x1b[J");
+                guard.wrote_guide = false;
+            }
         }
 
         let final_msg = if msg.is_empty() {
@@ -447,7 +455,7 @@ fn default_frames(unicode: bool) -> Vec<String> {
             .map(|s| (*s).to_owned())
             .collect()
     } else {
-        ["•", "o", "O", "0"]
+        [".", "o", "O", "0"]
             .iter()
             .map(|s| (*s).to_owned())
             .collect()
@@ -483,9 +491,9 @@ fn clear_prev_message(shared: &mut SpinnerShared, ci: bool, columns: usize) {
     }
     if ci {
         let _ = shared.writer.write_all(b"\n");
+        return;
     }
-    let wrapped = wrap_ansi(&shared.prev_frame, columns);
-    let line_count = wrapped.split('\n').count();
+    let line_count = visual_line_count(&shared.prev_frame, columns);
     if line_count > 1 {
         let up = format!("\x1b[{}A", line_count - 1);
         let _ = shared.writer.write_all(up.as_bytes());

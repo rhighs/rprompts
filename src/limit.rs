@@ -5,21 +5,13 @@ where
     F: FnMut(&T, bool) -> String,
 {
     pub options: &'a [T],
-
     pub cursor: usize,
-
     pub style: F,
-
     pub max_items: Option<usize>,
-
     pub column_padding: usize,
-
     pub row_padding: usize,
-
     pub columns: usize,
-
     pub rows: usize,
-
     pub color: bool,
 }
 
@@ -46,10 +38,8 @@ fn trim_lines(
             }
         }
     } else {
-        for i in start_index..end_index {
-            if let Some(group) = groups.get(i) {
-                line_count = line_count.saturating_sub(group.len());
-            }
+        for group in groups.iter().take(end_index).skip(start_index) {
+            line_count = line_count.saturating_sub(group.len());
             removals += 1;
             if line_count <= max_lines {
                 break;
@@ -69,39 +59,60 @@ where
 
     let max_width = params.columns.saturating_sub(params.column_padding).max(1);
     let overflow_format = paint_one(Style::Dim, "...", params.color);
+    let cursor = params.cursor.min(params.options.len() - 1);
 
     let output_max_items = params.rows.saturating_sub(params.row_padding);
-    let max_items = params.max_items.unwrap_or(usize::MAX);
+    if output_max_items <= 1 {
+        let styled = (params.style)(&params.options[cursor], true);
+        return wrap_ansi(&styled, max_width)
+            .split('\n')
+            .map(ToOwned::to_owned)
+            .collect();
+    }
 
-    let computed_max_items = max_items.min(output_max_items).max(5);
+    let user_max = params.max_items.map_or(usize::MAX, |m| m.max(5));
+    let computed_max_items = user_max.min(output_max_items).max(1);
 
     let mut sliding_window_location = 0usize;
-    if params.cursor >= computed_max_items.saturating_sub(3) {
-        let desired = params
-            .cursor
-            .saturating_add(3)
-            .saturating_sub(computed_max_items);
+    let lead = computed_max_items.saturating_sub(3);
+    if cursor >= lead {
+        let desired = cursor.saturating_add(3).saturating_sub(computed_max_items);
         let max_start = params.options.len().saturating_sub(computed_max_items);
         sliding_window_location = desired.min(max_start);
     }
 
-    let mut should_render_top_ellipsis =
-        computed_max_items < params.options.len() && sliding_window_location > 0;
+    let mut should_render_top_ellipsis = computed_max_items < params.options.len()
+        && sliding_window_location > 0
+        && output_max_items >= 3;
     let mut should_render_bottom_ellipsis = computed_max_items < params.options.len()
-        && sliding_window_location + computed_max_items < params.options.len();
+        && sliding_window_location + computed_max_items < params.options.len()
+        && output_max_items >= 2;
+
+    if should_render_top_ellipsis && should_render_bottom_ellipsis && output_max_items < 3 {
+        should_render_top_ellipsis = false;
+    }
 
     let sliding_window_end =
         (sliding_window_location + computed_max_items).min(params.options.len());
-    let start_with_ellipsis = sliding_window_location + usize::from(should_render_top_ellipsis);
-    let end_with_ellipsis =
+    let mut start_with_ellipsis = sliding_window_location + usize::from(should_render_top_ellipsis);
+    let mut end_with_ellipsis =
         sliding_window_end.saturating_sub(usize::from(should_render_bottom_ellipsis));
+
+    if cursor < start_with_ellipsis {
+        start_with_ellipsis = cursor;
+        should_render_top_ellipsis = false;
+    }
+    if cursor >= end_with_ellipsis {
+        end_with_ellipsis = (cursor + 1).min(params.options.len());
+        should_render_bottom_ellipsis = false;
+    }
 
     let mut line_groups: Vec<Vec<String>> = Vec::new();
     let mut line_count =
         usize::from(should_render_top_ellipsis) + usize::from(should_render_bottom_ellipsis);
 
     for i in start_with_ellipsis..end_with_ellipsis {
-        let styled = (params.style)(&params.options[i], i == params.cursor);
+        let styled = (params.style)(&params.options[i], i == cursor);
         let wrapped: Vec<String> = wrap_ansi(&styled, max_width)
             .split('\n')
             .map(ToOwned::to_owned)
@@ -110,11 +121,11 @@ where
         line_groups.push(wrapped);
     }
 
-    if line_count > output_max_items && output_max_items > 0 {
+    if line_count > output_max_items {
         let mut preceding_removals = 0usize;
         let mut following_removals = 0usize;
         let mut new_line_count = line_count;
-        let cursor_group_index = params.cursor.saturating_sub(start_with_ellipsis);
+        let cursor_group_index = cursor.saturating_sub(start_with_ellipsis);
         let mut adjusted_max = output_max_items;
 
         if should_render_top_ellipsis {
@@ -127,7 +138,7 @@ where
                 false,
             );
             if new_line_count > adjusted_max {
-                if !should_render_bottom_ellipsis {
+                if !should_render_bottom_ellipsis && cursor_group_index + 1 < line_groups.len() {
                     adjusted_max = adjusted_max.saturating_sub(1);
                 }
                 (_, following_removals) = trim_lines(
@@ -140,7 +151,7 @@ where
                 );
             }
         } else {
-            if !should_render_bottom_ellipsis {
+            if !should_render_bottom_ellipsis && cursor_group_index + 1 < line_groups.len() {
                 adjusted_max = adjusted_max.saturating_sub(1);
             }
             (new_line_count, following_removals) = trim_lines(
@@ -152,7 +163,9 @@ where
                 true,
             );
             if new_line_count > adjusted_max {
-                adjusted_max = adjusted_max.saturating_sub(1);
+                if cursor_group_index > 0 {
+                    adjusted_max = adjusted_max.saturating_sub(1);
+                }
                 (_, preceding_removals) = trim_lines(
                     &line_groups,
                     new_line_count,
@@ -174,6 +187,24 @@ where
             let keep = line_groups.len().saturating_sub(following_removals);
             line_groups.truncate(keep);
         }
+    }
+
+    let content_lines: usize = line_groups.iter().map(Vec::len).sum();
+    if content_lines
+        + usize::from(should_render_top_ellipsis)
+        + usize::from(should_render_bottom_ellipsis)
+        > output_max_items
+        && should_render_top_ellipsis
+    {
+        should_render_top_ellipsis = false;
+    }
+    if content_lines
+        + usize::from(should_render_top_ellipsis)
+        + usize::from(should_render_bottom_ellipsis)
+        > output_max_items
+        && should_render_bottom_ellipsis
+    {
+        should_render_bottom_ellipsis = false;
     }
 
     let mut result = Vec::new();
