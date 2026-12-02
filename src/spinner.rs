@@ -371,7 +371,7 @@ impl Spinner {
 
     /// Returns `true` if the spinner was stopped via [`Self::cancel`].
     pub fn is_cancelled(&self) -> bool {
-        self.shared.lock().map(|g| g.cancelled).unwrap_or(false)
+        self.shared.lock().is_ok_and(|g| g.cancelled)
     }
 
     fn finish(&mut self, msg: &str, code: u8, silent: bool) {
