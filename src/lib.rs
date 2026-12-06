@@ -1,5 +1,3 @@
-#![forbid(unsafe_code)]
-
 pub mod ansi;
 pub mod box_msg;
 pub mod error;
