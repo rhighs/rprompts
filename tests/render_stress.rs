@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used)]
-
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;

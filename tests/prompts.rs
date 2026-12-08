@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used, missing_docs)]
-
 use std::fs;
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -51,9 +49,9 @@ fn intro_outro_cancel_and_ascii_fallback() {
     let mut ascii = TestIo::new(Vec::new()).with_unicode(false);
     intro_to(&mut ascii, "ascii-mode", MessageOptions::new()).unwrap();
     outro_to(&mut ascii, "done", MessageOptions::new()).unwrap();
-    let aout = ascii.output();
-    assert!(aout.contains("T  ascii-mode\n"), "{aout}");
-    assert!(aout.contains("|\n-  done\n\n"), "{aout}");
+    let ascii_out = ascii.output();
+    assert!(ascii_out.contains("T  ascii-mode\n"), "{ascii_out}");
+    assert!(ascii_out.contains("|\n-  done\n\n"), "{ascii_out}");
 
     let mut no_guide = TestIo::new(Vec::new());
     intro_to(
@@ -165,8 +163,8 @@ fn spinner_and_progress_lifecycle() {
     acc.start("Fetching");
     acc.cancel("Stopped");
     assert!(acc.is_cancelled());
-    let aout = abuf.text();
-    assert!(aout.contains("Fetching\nStopped\n"), "{aout}");
+    let ascii_out = abuf.text();
+    assert!(ascii_out.contains("Fetching\nStopped\n"), "{ascii_out}");
 
     let pbuf = SharedBuf::default();
     let mut p = Progress::with_output(pbuf.clone(), 80, false, true, true)

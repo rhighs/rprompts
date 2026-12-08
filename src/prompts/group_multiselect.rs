@@ -504,7 +504,6 @@ enum GroupOptState {
     Disabled,
 }
 
-#[allow(clippy::too_many_arguments)]
 fn format_group_entry(
     label: &str,
     hint: Option<&str>,
