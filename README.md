@@ -2,6 +2,10 @@
 
 Zero-dependency Rust port of `@clack/prompts`. Pure `std`, `#![forbid(unsafe_code)]`.
 
+![the basic example](https://raw.githubusercontent.com/rhighs/rprompts/HEAD/assets/demo.gif)
+
+Run it with `cargo run --example basic`.
+
 ## Install
 
 ```toml
