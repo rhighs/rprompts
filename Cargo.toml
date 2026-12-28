@@ -10,7 +10,7 @@ documentation = "https://docs.rs/rprompts"
 readme = "README.md"
 keywords = ["cli", "prompts", "tui", "terminal", "clack"]
 categories = ["command-line-interface"]
-exclude = [".github/"]
+exclude = [".github/", "assets/"]
 
 [dependencies]
 
